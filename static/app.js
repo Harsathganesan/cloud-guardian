@@ -556,9 +556,10 @@ $('#empSearch').oninput = $('#empFilter').onchange = () => loaders.employees();
 $('#ubaSearch').oninput = $('#ubaTypeFilter').onchange = $('#ubaStatusFilter').onchange = () => renderUbaTables();
 $('#clSearch').oninput = $('#clEmployee').onchange = $('#clType').onchange = $('#clDate').onchange = $('#clStatus').onchange = () => loaders.cloud_logs(1);
 
-// ---------------------------------------------------------------- Centered Alert Popup (WebSocket + Polling)
+// ---------------------------------------------------------------- Live Activity & Centered Alert Polling (cross-device / Vercel)
 const _seenAlertIds = new Set();
 let _alertsPrimed = false;
+let _lastLatestLogId = null;
 
 function showCenterAlertModal(a) {
   if (!a || !$('#liveAlertModal')) return;
@@ -576,29 +577,51 @@ function showCenterAlertModal(a) {
   }
 }
 
-async function pollActiveLoginAlerts() {
+function _refreshCurrentActiveTab() {
+  const activePanel = document.querySelector('.panel.active');
+  if (!activePanel) return;
+  const tabName = activePanel.id.replace('tab-', '');
+  if (loaders[tabName]) loaders[tabName]();
+}
+
+async function pollLiveActivityAndAlerts() {
   try {
-    const d = await api('/api/threat-alerts?status=ACTIVE');
-    const items = d.items || [];
+    const [alertsRes, logsRes] = await Promise.all([
+      api('/api/threat-alerts?status=ACTIVE'),
+      api('/api/cloud-logs?page=1&per_page=1'),
+    ]);
+    const items = alertsRes.items || [];
+    const latestLog = (logsRes.items || [])[0];
+    const latestLogId = latestLog ? latestLog.log_id : null;
+
+    let changed = false;
+    if (_lastLatestLogId !== null && latestLogId && latestLogId !== _lastLatestLogId) {
+      changed = true;
+    }
+    if (latestLogId) _lastLatestLogId = latestLogId;
+
     if (!_alertsPrimed) {
       items.forEach(a => { if (a.alert_id) _seenAlertIds.add(a.alert_id); });
       _alertsPrimed = true;
-      return;
+    } else {
+      const fresh = items.find(a =>
+        a.alert_id && !_seenAlertIds.has(a.alert_id) &&
+        (a.threatType === 'Multiple Failed Logins' || a.threatType === 'Unauthorized Access')
+      );
+      items.forEach(a => {
+        if (a.alert_id && !_seenAlertIds.has(a.alert_id)) {
+          changed = true;
+          _seenAlertIds.add(a.alert_id);
+        }
+      });
+      if (fresh) showCenterAlertModal(fresh);
     }
-    const fresh = items.find(a =>
-      a.alert_id && !_seenAlertIds.has(a.alert_id) &&
-      (a.threatType === 'Multiple Failed Logins' || a.threatType === 'Unauthorized Access')
-    );
-    items.forEach(a => { if (a.alert_id) _seenAlertIds.add(a.alert_id); });
-    if (fresh) {
-      showCenterAlertModal(fresh);
-      if ($('#tab-alerts')?.classList.contains('active')) loaders.alerts();
-      if ($('#tab-overview')?.classList.contains('active')) loaders.overview();
-    }
+
+    if (changed) _refreshCurrentActiveTab();
   } catch (_) {}
 }
-pollActiveLoginAlerts();
-setInterval(pollActiveLoginAlerts, 5000);
+pollLiveActivityAndAlerts();
+setInterval(pollLiveActivityAndAlerts, 5000);
 
 // ---------------------------------------------------------------- Socket.IO real-time monitoring (local server only; Vercel uses 5s polling)
 const _isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';

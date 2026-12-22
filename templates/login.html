@@ -85,20 +85,19 @@
       <h1 style="margin:2px 0 0;font-size:27px;letter-spacing:-.2px">Cloud Guardian</h1>
       <div style="font-size:13.5px;font-weight:600;color:var(--accent)">AI-Based Autonomous Cloud Security Guardian</div>
       <p style="max-width:340px;margin:4px 0 6px">Centralized cloud log monitoring, user behaviour analytics, misconfiguration scanning, and Gemini-powered Explainable AI.</p>
-      <div class="auth-badge">{{ 'Admin Control Center' if mode == 'admin' else 'User Access Portal' }}</div>
     </div>
 
     <!-- Right Sign-In Form Panel -->
     <div class="auth-form-pane">
       <div class="auth-title">
-        <h2>{{ 'Administrator Sign In' if mode == 'admin' else 'User Sign In' }}</h2>
-        <p>{{ 'Sign in to access full security monitoring and management.' if mode == 'admin' else 'Sign in with your registered user credentials.' }}</p>
+        <h2>Log in to continue</h2>
+        <p>Enter your credentials and select your account role.</p>
       </div>
 
       {% if error %}<div class="err">{{ error }}</div>{% endif %}
       {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
 
-      <form class="auth-form" method="post" autocomplete="off">
+      <form class="auth-form" id="loginForm" method="post" action="{{ url_for('admin_login') if mode == 'admin' else url_for('login') }}" autocomplete="off">
         <label>Username
           <input name="username" placeholder="Enter your username" required autofocus>
         </label>
@@ -108,17 +107,19 @@
             <button type="button" class="pwd-toggle" onclick="const p=document.getElementById('loginPwd');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button>
           </div>
         </label>
-        <button class="btn primary auth-submit" type="submit">{{ 'Sign in as Admin' if mode == 'admin' else 'Sign in to Portal' }}</button>
+        <label>Role
+          <select id="loginRole" onchange="document.getElementById('loginForm').action = this.value === 'admin' ? '{{ url_for('admin_login') }}' : '{{ url_for('login') }}'">
+            <option value="user" {{ 'selected' if mode != 'admin' else '' }}>User</option>
+            <option value="admin" {{ 'selected' if mode == 'admin' else '' }}>Admin</option>
+          </select>
+        </label>
+        <button class="btn primary auth-submit" type="submit">Sign In</button>
       </form>
 
-      {% if mode == 'admin' %}
-        <div class="demo-box">Default Admin Credentials: <b style="color:var(--text)">admin</b> / <b style="color:var(--text)">Admin@123</b></div>
-      {% else %}
-        <div class="auth-foot">
-          <span class="muted">New user?</span>
-          <a href="{{ url_for('register') }}" style="color:var(--low);font-weight:600;text-decoration:none">Create User Account &rarr;</a>
-        </div>
-      {% endif %}
+      <div class="auth-foot">
+        <span class="muted">New user?</span>
+        <a href="{{ url_for('register') }}" style="color:var(--low);font-weight:600;text-decoration:none">Create User Account &rarr;</a>
+      </div>
     </div>
   </div>
 </body>

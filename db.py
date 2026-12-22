@@ -157,7 +157,7 @@ class _MongoCollection:
         return self.col.count_documents(flt or {})
 
     def delete_many(self, flt=None):
-        self.col.delete_many(flt or {})
+        self.col.delete_many(self._f(flt))
 
 
 class _MongoDB:
