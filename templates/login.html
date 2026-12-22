@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI-Based Autonomous Cloud Security Guardian - {{ 'Admin Sign in' if mode == 'admin' else 'User Sign in' }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261222g') }}">
+<style>
+  .auth-wrap{
+    min-height:100vh;display:grid;place-items:center;padding:24px;
+    background:radial-gradient(circle at 20% 20%,rgba(76,194,255,.12),transparent 42%),
+               radial-gradient(circle at 80% 80%,rgba(88,214,141,.08),transparent 40%),
+               var(--bg);
+  }
+  .auth-shell{
+    width:min(940px,100%);display:grid;grid-template-columns:1.05fr 1fr;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.45);
+  }
+  .auth-hero{
+    padding:44px 36px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:12px;
+    background:linear-gradient(155deg,rgba(76,194,255,.12) 0%,rgba(22,30,46,.94) 55%,rgba(14,20,32,1) 100%);
+    border-right:1px solid var(--line);
+  }
+  .auth-badge{
+    display:inline-flex;align-items:center;gap:6px;width:fit-content;
+    padding:4px 11px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.6px;
+    background:rgba(76,194,255,.12);border:1px solid rgba(76,194,255,.35);color:var(--accent);
+    text-transform:uppercase;
+  }
+  .auth-hero h1{margin:12px 0 10px;font-size:26px;line-height:1.25;letter-spacing:-.2px}
+  .auth-hero p{margin:0;color:var(--muted);line-height:1.6;font-size:13.5px}
+  .auth-feats{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+  .auth-feat{
+    display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:10px;
+    background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);font-size:13px;
+  }
+  .auth-feat b{display:block;color:var(--text);margin-bottom:2px}
+  .auth-feat span{color:var(--muted);font-size:12px}
+
+  .auth-form-pane{padding:38px 36px;display:flex;flex-direction:column;justify-content:center;gap:18px}
+  .portal-switch{
+    display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;
+    background:var(--bg);border:1px solid var(--line);border-radius:10px;
+  }
+  .portal-switch a{
+    text-align:center;text-decoration:none;padding:8px 10px;border-radius:7px;
+    font-size:13px;font-weight:600;color:var(--muted);transition:all .15s ease;
+  }
+  .portal-switch a.active{background:var(--panel2);color:var(--accent);border:1px solid rgba(76,194,255,.3)}
+  .auth-title h2{margin:0 0 4px;font-size:21px}
+  .auth-title p{margin:0;color:var(--muted);font-size:13px}
+  .auth-form{display:flex;flex-direction:column;gap:14px}
+  .auth-form label{font-size:12.5px;color:var(--muted);font-weight:500;gap:6px}
+  .auth-form input{padding:11px 12px;border-radius:8px;font-size:14px;width:100%}
+  .auth-form input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(76,194,255,.15)}
+  .pwd-wrap{position:relative;display:flex;align-items:center}
+  .pwd-wrap input{padding-right:42px}
+  .pwd-toggle{
+    position:absolute;right:8px;background:none;border:0;color:var(--muted);
+    cursor:pointer;font-size:12px;padding:4px 6px;border-radius:4px;
+  }
+  .pwd-toggle:hover{color:var(--text)}
+  .auth-submit{padding:11px 16px;border-radius:8px;font-size:14px;font-weight:600;width:100%;margin-top:4px}
+  .auth-foot{
+    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;
+    padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;
+  }
+  .demo-box{
+    background:rgba(76,194,255,.07);border:1px solid rgba(76,194,255,.22);
+    border-radius:8px;padding:9px 12px;font-size:12px;color:var(--muted);
+  }
+  @media(max-width:780px){
+    .auth-shell{grid-template-columns:1fr}
+    .auth-hero{display:none}
+    .auth-form-pane{padding:28px 22px}
+  }
+</style>
+</head>
+<body class="auth-wrap">
+  <div class="auth-shell">
+    <!-- Left Security Brand Panel -->
+    <div class="auth-hero">
+      <img src="{{ url_for('static', filename='logo.png') }}" alt="Cloud Guardian Logo" style="width:185px;height:auto;margin-bottom:4px;filter:drop-shadow(0 10px 26px rgba(76,194,255,.28))">
+      <h1 style="margin:2px 0 0;font-size:27px;letter-spacing:-.2px">Cloud Guardian</h1>
+      <div style="font-size:13.5px;font-weight:600;color:var(--accent)">AI-Based Autonomous Cloud Security Guardian</div>
+      <p style="max-width:340px;margin:4px 0 6px">Centralized cloud log monitoring, user behaviour analytics, misconfiguration scanning, and Gemini-powered Explainable AI.</p>
+      <div class="auth-badge">{{ 'Admin Control Center' if mode == 'admin' else 'User Access Portal' }}</div>
+    </div>
+
+    <!-- Right Sign-In Form Panel -->
+    <div class="auth-form-pane">
+      <div class="portal-switch">
+        <a href="{{ url_for('login') }}" class="{{ 'active' if mode != 'admin' else '' }}">User Login</a>
+        <a href="{{ url_for('admin_login') }}" class="{{ 'active' if mode == 'admin' else '' }}">Admin Login</a>
+      </div>
+
+      <div class="auth-title">
+        <h2>{{ 'Administrator Sign In' if mode == 'admin' else 'User Sign In' }}</h2>
+        <p>{{ 'Sign in to access full security monitoring and management.' if mode == 'admin' else 'Sign in with your registered user credentials.' }}</p>
+      </div>
+
+      {% if error %}<div class="err">{{ error }}</div>{% endif %}
+      {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
+
+      <form class="auth-form" method="post" autocomplete="off">
+        <label>Username
+          <input name="username" placeholder="Enter your username" required autofocus>
+        </label>
+        <label>Password
+          <div class="pwd-wrap">
+            <input id="loginPwd" name="password" type="password" placeholder="Enter your password" required>
+            <button type="button" class="pwd-toggle" onclick="const p=document.getElementById('loginPwd');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button>
+          </div>
+        </label>
+        <button class="btn primary auth-submit" type="submit">{{ 'Sign in as Admin' if mode == 'admin' else 'Sign in to Portal' }}</button>
+      </form>
+
+      {% if mode == 'admin' %}
+        <div class="demo-box">Default Admin Credentials: <b style="color:var(--text)">admin</b> / <b style="color:var(--text)">Admin@123</b></div>
+      {% else %}
+        <div class="auth-foot">
+          <span class="muted">New user?</span>
+          <a href="{{ url_for('register') }}" style="color:var(--low);font-weight:600;text-decoration:none">Create User Account &rarr;</a>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

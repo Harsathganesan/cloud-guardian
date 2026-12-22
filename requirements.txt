@@ -1,0 +1,11 @@
+flask
+pymongo
+dnspython
+PyJWT
+flask-socketio
+simple-websocket
+scikit-learn
+pandas
+numpy
+shap
+joblib

@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Welcome, {{ emp.name }} - Cloud Guardian</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261222g') }}">
+<script src="{{ url_for('static', filename='socket.io.min.js') }}"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand" style="display:flex;align-items:center;gap:10px">
+    <img src="{{ url_for('static', filename='logo.png') }}" alt="Logo" style="height:30px;width:auto">
+    <span>AI-Based Autonomous Cloud Security Guardian</span>
+  </div>
+  <div style="flex:1"></div>
+  <span class="sev low" id="wsBadge">ONLINE</span>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="empTabs">
+    <div class="sec">Employee Portal</div>
+    <button data-etab="overview" class="active">Overview</button>
+    <button data-etab="files">File Access</button>
+    <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px">
+      <div style="padding:2px 6px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span style="font-weight:600;font-size:13px">{{ emp.name }}</span>
+        <span class="pill">EMPLOYEE</span>
+      </div>
+      <a class="btn small bad" style="text-align:center" href="{{ url_for('logout') }}">Sign out</a>
+    </div>
+  </aside>
+
+  <main class="content">
+    <!-- Overview Tab -->
+    <section id="etab-overview" class="tab active">
+      <div class="panel" style="margin-bottom:18px;border-left:4px solid var(--accent)">
+        <h1 style="margin:0 0 6px;font-size:26px">Welcome, {{ emp.name }}!</h1>
+        <p class="muted" style="margin:0">Your session is active and recorded in the central database.</p>
+      </div>
+
+      <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+        <div class="card kpi-card" style="border-top:3px solid var(--accent)">
+          <div class="l">Employee Name</div>
+          <div class="v" style="font-size:20px">{{ emp.name }}</div>
+        </div>
+        <div class="card kpi-card" style="border-top:3px solid var(--accent)">
+          <div class="l">Employee ID</div>
+          <div class="v" style="font-size:20px;color:var(--accent)">{{ emp.employee_id }}</div>
+        </div>
+        <div class="card kpi-card" style="border-top:3px solid var(--low)">
+          <div class="l">Current Status</div>
+          <div class="v" style="font-size:20px;color:var(--low)">ONLINE</div>
+        </div>
+      </div>
+
+      <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+        <div class="card kpi-card">
+          <div class="l">Login Date</div>
+          <div class="v" style="font-size:20px">{{ emp.last_login_date or '—' }}</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="l">Login Time</div>
+          <div class="v" id="empLoginTime" style="font-size:20px;color:var(--low)">{{ emp.last_login_time or '—' }}</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="l">Logout Date</div>
+          <div class="v" style="font-size:20px">{{ emp.last_logout_date or 'Active Session' }}</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="l">Logout Time</div>
+          <div class="v" id="empLogoutTime" style="font-size:20px">{{ emp.last_logout_time or '—' }}</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- File Access Tab -->
+    <section id="etab-files" class="tab">
+      <div class="panel" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <h3 style="margin:0 0 4px">File Access</h3>
+            <p class="muted small" style="margin:0">Password verification using your employee login password is required before opening the File Picker.</p>
+          </div>
+          <button class="btn primary" id="btnOpenFile" type="button">Open File</button>
+        </div>
+        <input type="file" id="hiddenFilePicker" style="display:none">
+        <div id="selectedFileBox" class="muted small" style="margin-top:10px"></div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin:0 0 10px">Accessed File Details</h3>
+        <div id="empFileTable"><div class="muted small">Loading file access history...</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Password Authentication Modal -->
+<div class="modal-bg" id="fileAuthModal">
+  <form class="modal" id="fileAuthForm" autocomplete="off">
+    <h3 style="margin:0">Verify Employee Password</h3>
+    <p class="muted small" style="margin:0">Enter your existing employee login password to open the File Picker.</p>
+    <div id="fileAuthErr" class="err" style="display:none"></div>
+    <label>Password<input id="fileAuthPwd" type="password" required autocomplete="current-password"></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn" type="button" id="btnCancelFileAuth">Cancel</button>
+      <button class="btn primary" type="submit">Verify &amp; Open</button>
+    </div>
+  </form>
+</div>
+
+<!-- Centered Delete Confirmation Modal -->
+<div class="modal-bg" id="empConfirmDeleteModal">
+  <div class="modal" style="width:min(400px,92vw);text-align:center">
+    <h3 style="margin:0;color:var(--critical)">Confirm Delete</h3>
+    <p class="muted" style="margin:4px 0 6px;font-size:13.5px">Delete this accessed file record from database?</p>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:4px">
+      <button class="btn" type="button" id="empDelCancel">Cancel</button>
+      <button class="btn bad" type="button" id="empDelOk" style="background:var(--critical);color:#fff">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function to12(v) {
+  const m = String(v || '').trim().match(/^(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return v || '—';
+  let h = parseInt(m[1], 10);
+  const ap = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, '0')}:${m[2]}${m[3] ? ':' + m[3] : ''} ${ap}`;
+}
+['empLoginTime', 'empLogoutTime'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = to12(el.textContent);
+});
+
+document.querySelectorAll('#empTabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#empTabs button, .tab').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  document.getElementById('etab-' + b.dataset.etab).classList.add('active');
+  if (b.dataset.etab === 'files') loadEmployeeFiles();
+});
+
+function renderEmployeeFiles(files) {
+  const box = document.getElementById('empFileTable');
+  box.innerHTML = `<table>
+    <tr><th>File Name</th><th>Type</th><th>Size</th><th>Date &amp; Time</th><th>Status</th><th>Action</th></tr>
+    ${(files || []).map(f => `<tr>
+      <td><b>${esc(f.file_name)}</b></td>
+      <td class="small">${esc(f.file_type || 'File')}</td>
+      <td class="small">${Number(f.file_size || 0).toLocaleString()} bytes</td>
+      <td class="small">${esc(f.date)} ${esc(to12(f.time))}</td>
+      <td><span class="sev low">${esc(f.status || 'ACCESSED')}</span></td>
+      <td><button class="btn small bad" type="button" title="Delete" aria-label="Delete" onclick="deleteEmployeeFile('${esc(f.file_log_id)}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty">No files accessed yet.</td></tr>'}
+  </table>`;
+}
+
+async function deleteEmployeeFile(id) {
+  const ok = await new Promise(resolve => {
+    const m = document.getElementById('empConfirmDeleteModal');
+    m.style.display = 'grid';
+    const done = v => { m.style.display = 'none'; resolve(v); };
+    document.getElementById('empDelCancel').onclick = () => done(false);
+    document.getElementById('empDelOk').onclick = () => done(true);
+  });
+  if (!ok) return;
+  try {
+    const r = await fetch(`/api/employee/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const d = await r.json();
+    if (r.ok && d.files) renderEmployeeFiles(d.files);
+  } catch (_) {}
+}
+
+async function loadEmployeeFiles() {
+  try {
+    const r = await fetch('/api/employee/files');
+    const d = await r.json();
+    renderEmployeeFiles(d.files || []);
+  } catch (e) {
+    document.getElementById('empFileTable').innerHTML = '<div class="err">Failed to load file history.</div>';
+  }
+}
+
+const socket = io();
+socket.on('connect', () => { document.getElementById('wsBadge').textContent = 'ONLINE'; });
+socket.on('disconnect', () => { document.getElementById('wsBadge').textContent = 'RECONNECTING'; });
+
+const modal = document.getElementById('fileAuthModal');
+const errBox = document.getElementById('fileAuthErr');
+const pwdInput = document.getElementById('fileAuthPwd');
+const picker = document.getElementById('hiddenFilePicker');
+const fileBox = document.getElementById('selectedFileBox');
+
+document.getElementById('btnOpenFile').onclick = () => {
+  errBox.style.display = 'none';
+  errBox.textContent = '';
+  pwdInput.value = '';
+  modal.style.display = 'grid';
+  setTimeout(() => pwdInput.focus(), 50);
+};
+
+document.getElementById('btnCancelFileAuth').onclick = () => {
+  modal.style.display = 'none';
+};
+
+document.getElementById('fileAuthForm').onsubmit = async (e) => {
+  e.preventDefault();
+  errBox.style.display = 'none';
+  try {
+    const r = await fetch('/api/employee/verify-file-access', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password: pwdInput.value}),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      errBox.textContent = data.error || 'Incorrect Password. File Access Denied.';
+      errBox.style.display = 'block';
+      pwdInput.value = '';
+      pwdInput.focus();
+      return;
+    }
+    modal.style.display = 'none';
+    pwdInput.value = '';
+    try {
+      if (typeof picker.showPicker === 'function') {
+        picker.showPicker();
+      } else {
+        picker.click();
+      }
+    } catch (_) {
+      fileBox.innerHTML = `<span class="ok-msg" style="display:inline-flex;align-items:center;gap:10px">Password verified! <button type="button" class="btn small primary" onclick="document.getElementById('hiddenFilePicker').click()">Choose File</button></span>`;
+    }
+  } catch (err) {
+    errBox.textContent = 'Verification request failed.';
+    errBox.style.display = 'block';
+  }
+};
+
+picker.onchange = async () => {
+  if (picker.files && picker.files.length > 0) {
+    const f = picker.files[0];
+    fileBox.innerHTML = `<span class="ok-msg" style="display:inline-block">Selected file: <b>${esc(f.name)}</b> (${f.size.toLocaleString()} bytes)</span>`;
+    try {
+      const r = await fetch('/api/employee/files', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({file_name: f.name, file_size: f.size, file_type: f.type || 'File'}),
+      });
+      const d = await r.json();
+      if (r.ok && d.files) renderEmployeeFiles(d.files);
+    } catch (_) {}
+  }
+};
+</script>
+</body>
+</html>

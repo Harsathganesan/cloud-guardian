@@ -1,0 +1,15 @@
+[run]
+source = .
+omit =
+    testing/*
+    tests/*
+    ml/models/*
+    */__pycache__/*
+    seed_*.py
+    verify_*.py
+
+[report]
+exclude_lines =
+    pragma: no cover
+    if __name__ == "__main__":
+
