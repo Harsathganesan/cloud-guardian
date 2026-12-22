@@ -2857,8 +2857,26 @@ def api_reanalyze():
     return jsonify(ok=True, events=len(scored), alerts=sum(e["is_alert"] for e in scored), metrics=m)
 
 
-if os.environ.get("VERCEL"):
-    bootstrap()
+@app.before_request
+def _ensure_vercel_ready():
+    """On Vercel cold start with an empty DB, seed only the minimal admin/config once."""
+    if not os.environ.get("VERCEL") or getattr(app, "_vercel_checked", False):
+        return
+    app._vercel_checked = True
+    try:
+        if db["admins"].count() == 0:
+            db["admins"].insert_one({
+                "username": "admin",
+                "name": "System Administrator",
+                "email": "admin@cloudguardian.local",
+                "password_hash": generate_password_hash("Admin@123"),
+                "role": "admin",
+                "created_at": datetime.utcnow().isoformat(timespec="seconds"),
+            })
+        if current_config() is None:
+            save_config(sample_cloud_config())
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
