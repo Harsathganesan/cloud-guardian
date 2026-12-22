@@ -257,7 +257,7 @@ def evaluate_threat_rules(log_doc):
     det = f"{log_doc['date']} {log_doc['time']}"
     now_utc = datetime.now(timezone.utc)
 
-    # 1. Multiple Failed Login Detection (5+ failed login attempts within 5 minutes -> HIGH)
+    # 1. Multiple Failed Login Detection (3+ failed login attempts within 5 minutes -> HIGH)
     if atype == "FAILED_LOGIN" or (atype == "UNAUTHORIZED_ACCESS" and log_doc.get("resource") in ("/login", "/admin/login", "/api/auth/login")):
         cutoff_5m = (now_utc - timedelta(minutes=5)).isoformat()
         recent_fails = [
@@ -267,7 +267,7 @@ def evaluate_threat_rules(log_doc):
                 (x["activity_type"] == "UNAUTHORIZED_ACCESS" and x.get("resource") in ("/login", "/admin/login", "/api/auth/login"))
             )
         ]
-        if len(recent_fails) >= 5:
+        if len(recent_fails) >= 3:
             _create_or_update_threat_alert(
                 uid, name, "Multiple Failed Logins",
                 f"{name} ({uid}) had {len(recent_fails)} failed login attempts within 5 minutes from IP {ip}.",
@@ -1878,19 +1878,10 @@ def on_ws_disconnect():
     if not claims or claims.get("role") != "employee" or not claims.get("employee_id"):
         return
     emp_id = claims["employee_id"]
-    sid_session = claims.get("session_id")
     with _sock_lock:
         sids = _emp_sockets.get(emp_id, set())
         sids.discard(request.sid)
-        if not sids:
-            def _mark_offline():
-                with _sock_lock:
-                    if not _emp_sockets.get(emp_id):
-                        _record_employee_logout(emp_id, sid_session, reason="disconnect")
-            timer = threading.Timer(5.0, _mark_offline)
-            timer.daemon = True
-            _emp_timers[emp_id] = timer
-            timer.start()
+    # Keep employee ACTIVE/ONLINE until explicit /logout
 
 
 # ------------------------------------------------------------------ Cloud Security AI APIs (existing)

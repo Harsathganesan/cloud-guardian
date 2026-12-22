@@ -90,11 +90,6 @@
 
     <!-- Right Sign-In Form Panel -->
     <div class="auth-form-pane">
-      <div class="portal-switch">
-        <a href="{{ url_for('login') }}" class="{{ 'active' if mode != 'admin' else '' }}">User Login</a>
-        <a href="{{ url_for('admin_login') }}" class="{{ 'active' if mode == 'admin' else '' }}">Admin Login</a>
-      </div>
-
       <div class="auth-title">
         <h2>{{ 'Administrator Sign In' if mode == 'admin' else 'User Sign In' }}</h2>
         <p>{{ 'Sign in to access full security monitoring and management.' if mode == 'admin' else 'Sign in with your registered user credentials.' }}</p>

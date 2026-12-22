@@ -554,6 +554,50 @@ $('#empSearch').oninput = $('#empFilter').onchange = () => loaders.employees();
 $('#ubaSearch').oninput = $('#ubaTypeFilter').onchange = $('#ubaStatusFilter').onchange = () => renderUbaTables();
 $('#clSearch').oninput = $('#clEmployee').onchange = $('#clType').onchange = $('#clDate').onchange = $('#clStatus').onchange = () => loaders.cloud_logs(1);
 
+// ---------------------------------------------------------------- Centered Alert Popup (WebSocket + Polling)
+const _seenAlertIds = new Set();
+let _alertsPrimed = false;
+
+function showCenterAlertModal(a) {
+  if (!a || !$('#liveAlertModal')) return;
+  $('#liveAlertTitle').textContent = `${a.threatType || 'Security Alert'} [${(a.severity || 'HIGH').toUpperCase()}]`;
+  $('#liveAlertMsg').textContent = a.description || 'Suspicious login activity detected.';
+  $('#liveAlertMeta').textContent = `User: ${a.employeeName || a.userId || 'Unknown'} · IP: ${a.ipAddress || '—'} · Time: ${a.detectedAt || 'Just now'}`;
+  $('#liveAlertModal').style.display = 'grid';
+  const viewBtn = $('#liveAlertViewBtn');
+  if (viewBtn) {
+    viewBtn.onclick = () => {
+      $('#liveAlertModal').style.display = 'none';
+      const btn = document.querySelector('#tabs button[data-tab="alerts"]');
+      if (btn) btn.click();
+    };
+  }
+}
+
+async function pollActiveLoginAlerts() {
+  try {
+    const d = await api('/api/threat-alerts?status=ACTIVE');
+    const items = d.items || [];
+    if (!_alertsPrimed) {
+      items.forEach(a => { if (a.alert_id) _seenAlertIds.add(a.alert_id); });
+      _alertsPrimed = true;
+      return;
+    }
+    const fresh = items.find(a =>
+      a.alert_id && !_seenAlertIds.has(a.alert_id) &&
+      (a.threatType === 'Multiple Failed Logins' || a.threatType === 'Unauthorized Access')
+    );
+    items.forEach(a => { if (a.alert_id) _seenAlertIds.add(a.alert_id); });
+    if (fresh) {
+      showCenterAlertModal(fresh);
+      if ($('#tab-alerts')?.classList.contains('active')) loaders.alerts();
+      if ($('#tab-overview')?.classList.contains('active')) loaders.overview();
+    }
+  } catch (_) {}
+}
+pollActiveLoginAlerts();
+setInterval(pollActiveLoginAlerts, 5000);
+
 // ---------------------------------------------------------------- Socket.IO real-time monitoring
 const socket = io();
 socket.on('employee_status', data => {
@@ -574,6 +618,12 @@ socket.on('behaviour_anomaly', data => {
 });
 socket.on('threat_alert', data => {
   toast(`THREAT ALERT [${data.severity}]: ${data.threatType} — ${data.employeeName}`);
+  if (data.alert_id && !_seenAlertIds.has(data.alert_id) &&
+      (data.threatType === 'Multiple Failed Logins' || data.threatType === 'Unauthorized Access') &&
+      data.status === 'ACTIVE') {
+    _seenAlertIds.add(data.alert_id);
+    showCenterAlertModal(data);
+  }
   if ($('#tab-alerts').classList.contains('active')) loaders.alerts();
   if ($('#tab-overview').classList.contains('active')) loaders.overview();
 });
