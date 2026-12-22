@@ -61,26 +61,56 @@ MAX_FAIL_ATTEMPTS = 3
 RATE_WINDOW_SEC = 300
 
 
-def _is_rate_limited(key):
-    cutoff = datetime.now(timezone.utc).timestamp() - RATE_WINDOW_SEC
-    with _rate_lock:
-        recent = [t for t in _fail_attempts.get(key, []) if t > cutoff]
-        _fail_attempts[key] = recent
-        return len(recent) >= MAX_FAIL_ATTEMPTS
-
-
-def _record_fail_attempt(key):
+def _get_recent_fail_timestamps(key):
     now_ts = datetime.now(timezone.utc).timestamp()
     cutoff = now_ts - RATE_WINDOW_SEC
     with _rate_lock:
-        recent = [t for t in _fail_attempts.get(key, []) if t > cutoff]
-        recent.append(now_ts)
+        mem_recent = [t for t in _fail_attempts.get(key, []) if t > cutoff]
+        try:
+            doc = db["rate_limits"].find_one({"key": key})
+            db_recent = [t for t in (doc.get("attempts", []) if doc else []) if t > cutoff]
+        except Exception:
+            db_recent = []
+        merged = sorted(set(mem_recent) | set(db_recent))[-20:]
+        _fail_attempts[key] = merged
+        return merged, now_ts
+
+
+def _is_rate_limited(key):
+    recent, _ = _get_recent_fail_timestamps(key)
+    return len(recent) >= MAX_FAIL_ATTEMPTS
+
+
+def _rate_limit_remaining_text(key):
+    recent, now_ts = _get_recent_fail_timestamps(key)
+    if not recent:
+        return "5 minutes"
+    wait_sec = max(1, int((recent[0] + RATE_WINDOW_SEC) - now_ts))
+    mins, secs = divmod(wait_sec, 60)
+    return f"{mins}m {secs}s" if mins else f"{secs}s"
+
+
+def _record_fail_attempt(key):
+    recent, now_ts = _get_recent_fail_timestamps(key)
+    recent.append(now_ts)
+    with _rate_lock:
         _fail_attempts[key] = recent
+    try:
+        if db["rate_limits"].find_one({"key": key}):
+            db["rate_limits"].update_one({"key": key}, {"$set": {"attempts": recent}})
+        else:
+            db["rate_limits"].insert_one({"key": key, "attempts": recent})
+    except Exception:
+        pass
 
 
 def _clear_fail_attempts(key):
     with _rate_lock:
         _fail_attempts.pop(key, None)
+    try:
+        db["rate_limits"].delete_many({"key": key})
+    except Exception:
+        pass
 
 
 # ------------------------------------------------------------------ time & JWT helpers
@@ -280,11 +310,14 @@ def evaluate_threat_rules(log_doc):
             )
 
     # 1b. Multiple Failed File Access Detection (3+ failed file access attempts within 5 minutes -> HIGH)
-    if atype == "FILE_ACCESS" and log_doc["status"] == "FAILED":
+    if (atype == "FILE_ACCESS" and log_doc["status"] == "FAILED") or (atype == "UNAUTHORIZED_ACCESS" and log_doc.get("resource") == "File Manager"):
         cutoff_5m = (now_utc - timedelta(minutes=5)).isoformat()
         recent_ffails = [
-            x for x in db["cloud_activity_logs"].find({"employee_id": uid, "activity_type": "FILE_ACCESS", "status": "FAILED"})
-            if x.get("created_at", "") >= cutoff_5m
+            x for x in db["cloud_activity_logs"].find({"employee_id": uid})
+            if x.get("created_at", "") >= cutoff_5m and (
+                (x["activity_type"] == "FILE_ACCESS" and x["status"] == "FAILED") or
+                (x["activity_type"] == "UNAUTHORIZED_ACCESS" and x.get("resource") == "File Manager")
+            )
         ]
         if len(recent_ffails) >= 3:
             _create_or_update_threat_alert(
@@ -1266,18 +1299,19 @@ def login():
     if request.method == "POST":
         uname = request.form.get("username", "").strip()
         pwd = request.form.get("password", "")
-        ip = request.remote_addr or "127.0.0.1"
-        rl_key = f"login:{ip}:{uname}"
+        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
+        rl_key = f"login:{uname or ip}"
         emp = db["employees"].find_one({"username": uname})
         if _is_rate_limited(rl_key):
+            rem = _rate_limit_remaining_text(rl_key)
             record_cloud_log(
                 "UNAUTHORIZED_ACCESS", "DENIED",
                 employee_id=emp["employee_id"] if emp else (uname or "UNKNOWN"),
                 employee_name=emp["name"] if emp else (uname or "Unknown"),
                 resource="/login", failure_reason="Exceeded 3 failed login attempts",
-                details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED", ip_address=ip,
+                details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
             )
-            return render_template("login.html", error="Too many failed login attempts (max 3). Access denied for 5 minutes.", msg=msg, mode="employee")
+            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", msg=msg, mode="employee")
         if emp and check_password_hash(emp["password_hash"], pwd):
             if not emp.get("is_active", True):
                 record_cloud_log(
@@ -1361,16 +1395,17 @@ def admin_login():
     if request.method == "POST":
         uname = request.form.get("username", "").strip()
         pwd = request.form.get("password", "")
-        ip = request.remote_addr or "127.0.0.1"
-        rl_key = f"admin_login:{ip}:{uname}"
+        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
+        rl_key = f"admin_login:{uname or ip}"
         if _is_rate_limited(rl_key):
+            rem = _rate_limit_remaining_text(rl_key)
             record_cloud_log(
                 "UNAUTHORIZED_ACCESS", "DENIED",
                 employee_id=uname or "ADMIN", employee_name=uname or "Admin",
                 resource="/admin/login", failure_reason="Exceeded 3 failed admin login attempts",
-                details=f"Exceeded 3 failed admin login attempts for '{uname}' - DENIED", ip_address=ip,
+                details=f"Exceeded 3 failed admin login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
             )
-            return render_template("login.html", error="Too many failed login attempts (max 3). Access denied for 5 minutes.", mode="admin")
+            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", mode="admin")
         adm = db["admins"].find_one({"username": uname})
         if adm and check_password_hash(adm["password_hash"], pwd):
             _clear_fail_attempts(rl_key)
@@ -1510,15 +1545,16 @@ def api_verify_file_access():
 
     rl_key = f"file_access:{emp_id}"
     if _is_rate_limited(rl_key):
+        rem = _rate_limit_remaining_text(rl_key)
         record_cloud_log(
             "UNAUTHORIZED_ACCESS", "DENIED",
             employee_id=emp["employee_id"], employee_name=emp["name"],
             session_id=g.user.get("session_id", ""),
             resource="File Manager",
             failure_reason="Exceeded 3 incorrect file access password attempts",
-            details="Employee exceeded 3 incorrect file access password attempts - DENIED",
+            details=f"Employee exceeded 3 incorrect file access password attempts - DENIED (wait {rem})",
         )
-        return jsonify(error="Too many incorrect password attempts (max 3). Unauthorized access logged."), 429
+        return jsonify(error=f"Too many failed file access attempts (more than 3). Please try again after 5 minutes ({rem} remaining)."), 429
 
     body = request.get_json(force=True)
     password = str(body.get("password", ""))

@@ -50,7 +50,7 @@ def live_server():
         "admins", "employees", "employee_login_records", "employee_logout_records",
         "attendance_history", "cloud_activity_logs", "threat_alerts",
         "behaviour_baselines", "behaviour_anomalies", "behaviour_logs",
-        "risk_assessments", "events", "cloud_config", "findings",
+        "risk_assessments", "events", "cloud_config", "findings", "rate_limits",
     ):
         cg_app.db[col].delete_many({})
     cg_app.bootstrap()
@@ -105,6 +105,7 @@ def fresh_employee(admin_client, app_module):
         app_module.db[col].delete_many({"userId": emp_id})
         app_module.db[col].delete_many({"user": uname})
     app_module._fail_attempts.clear()
+    app_module.db["rate_limits"].delete_many({})
 
     r = admin_client.post("/api/employees", json={
         "employee_id": emp_id, "name": "QA Employee", "email": "qa@cloudguardian.test",
@@ -122,6 +123,7 @@ def fresh_employee(admin_client, app_module):
         app_module.db[col].delete_many({"userId": emp_id})
         app_module.db[col].delete_many({"user": uname})
     app_module._fail_attempts.clear()
+    app_module.db["rate_limits"].delete_many({})
 
 
 @pytest.fixture(scope="session")
