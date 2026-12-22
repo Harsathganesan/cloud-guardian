@@ -5,6 +5,8 @@ store with the same collection API subset, so the project runs anywhere.
 """
 import json
 import os
+import shutil
+import tempfile
 import threading
 import uuid
 
@@ -66,13 +68,43 @@ class _FallbackCollection:
 
 class _FallbackStore:
     def __init__(self, path):
-        self.path, self.lock = path, threading.Lock()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.data = json.load(open(path)) if os.path.exists(path) else {}
+        self.lock = threading.Lock()
+        self.path = self._resolve_writable_path(path)
+        if os.path.exists(self.path):
+            with open(self.path, encoding="utf-8") as f:
+                self.data = json.load(f)
+        else:
+            self.data = {}
+
+    @staticmethod
+    def _resolve_writable_path(path):
+        parent = os.path.dirname(path) or "."
+        can_write = False
+        if not os.environ.get("VERCEL"):
+            try:
+                os.makedirs(parent, exist_ok=True)
+                probe = os.path.join(parent, f".write_test_{uuid.uuid4().hex}")
+                with open(probe, "w", encoding="utf-8") as f:
+                    f.write("")
+                os.remove(probe)
+                can_write = True
+            except OSError:
+                can_write = False
+        if can_write:
+            return path
+        tmp_path = os.path.join(tempfile.gettempdir(), "cloud_guardian_fallback_db.json")
+        if not os.path.exists(tmp_path) and os.path.exists(path):
+            try:
+                shutil.copy2(path, tmp_path)
+            except OSError:
+                pass
+        return tmp_path
 
     def save(self):
         with self.lock:
-            json.dump(self.data, open(self.path, "w"), default=str)
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, default=str)
 
     def __getitem__(self, name):
         return _FallbackCollection(self, name)

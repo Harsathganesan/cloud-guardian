@@ -45,6 +45,7 @@ def _jinja_fmt12(val):
 
 db, DB_BACKEND = get_db()
 engine = GuardianEngine(Config)
+engine.load()
 
 ROLES = {"admin": 3, "analyst": 2, "employee": 1, "viewer": 0}
 
@@ -2854,6 +2855,10 @@ def api_reanalyze():
     scored = run_analysis(logs)
     m = engine.evaluate_dataset(logs)
     return jsonify(ok=True, events=len(scored), alerts=sum(e["is_alert"] for e in scored), metrics=m)
+
+
+if os.environ.get("VERCEL"):
+    bootstrap()
 
 
 if __name__ == "__main__":

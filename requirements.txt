@@ -9,3 +9,5 @@ pandas
 numpy
 shap
 joblib
+openpyxl
+certifi
