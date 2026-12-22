@@ -84,8 +84,11 @@ def _clear_fail_attempts(key):
 
 
 # ------------------------------------------------------------------ time & JWT helpers
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
 def now_dt():
-    return datetime.now()
+    return datetime.now(IST).replace(tzinfo=None)
 
 
 def now_date_time():
@@ -2623,7 +2626,7 @@ def api_realtime_single_event():
         return jsonify(error="JSON object required"), 400
     user = str(b.get("user", "")).strip()
     source_ip = str(b.get("source_ip", "")).strip()
-    ts_raw = str(b.get("timestamp", "")).strip() or datetime.now().isoformat(timespec="seconds")
+    ts_raw = str(b.get("timestamp", "")).strip() or now_dt().isoformat(timespec="seconds")
     if not user:
         return jsonify(error="user is required"), 400
     try:
