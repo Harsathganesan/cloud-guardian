@@ -24,7 +24,6 @@
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="cloud_logs">Cloud Log Monitoring</button>
     <button data-tab="alerts">Threat Alerts</button>
-    <button data-tab="live_alerts">Alerts</button>
     <button data-tab="users">User Behaviour</button>
     <button data-tab="config">Cloud Configuration</button>
     <button data-tab="risk">Risk Scoring &amp; XAI</button>
@@ -161,39 +160,6 @@
           <h3 style="margin:0">Risk Assessments &amp; Explainable AI</h3>
         </div>
         <div id="rxTable"></div>
-      </div>
-    </section>
-
-    <section id="tab-live_alerts" class="tab">
-      <div class="cards" id="laSummary"></div>
-      <div class="toolbar">
-        <label>Search<input id="laSearch" placeholder="Employee, alert type, IP..."></label>
-        <label>Category
-          <select id="laCategory">
-            <option value="">All Alerts</option>
-            <option value="Multiple Failed Logins">Failed Logins (3+)</option>
-            <option value="Multiple Failed File Access">Failed File Access (3+)</option>
-            <option value="Unauthorized Access">Unauthorized Access</option>
-            <option value="Login Outside 9:00 AM – 5:00 PM">Outside Working Hours</option>
-            <option value="Activity Time Anomaly">Off-Hours Activity</option>
-            <option value="File Access Anomaly">Unusual File Access</option>
-            <option value="Daily File Limit Exceeded">Daily File Limit</option>
-          </select>
-        </label>
-        <label>Status
-          <select id="laStatus">
-            <option value="">All</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="RESOLVED">RESOLVED</option>
-          </select>
-        </label>
-        <button class="btn small bad" type="button" onclick="clearResolvedLiveAlerts()">Clear Resolved</button>
-      </div>
-      <div class="panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <h3 style="margin:0">Security Alerts Center (Logins, File Access &amp; Working Hours)</h3>
-        </div>
-        <div id="liveAlertList"></div>
       </div>
     </section>
 
@@ -346,6 +312,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="{{ url_for('static', filename='app.js', v='20261222k') }}"></script>
+<script src="{{ url_for('static', filename='app.js', v='20261222l') }}"></script>
 </body>
 </html>
