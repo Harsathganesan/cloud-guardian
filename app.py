@@ -279,6 +279,20 @@ def evaluate_threat_rules(log_doc):
                 "HIGH", ip, det,
             )
 
+    # 1b. Multiple Failed File Access Detection (3+ failed file access attempts within 5 minutes -> HIGH)
+    if atype == "FILE_ACCESS" and log_doc["status"] == "FAILED":
+        cutoff_5m = (now_utc - timedelta(minutes=5)).isoformat()
+        recent_ffails = [
+            x for x in db["cloud_activity_logs"].find({"employee_id": uid, "activity_type": "FILE_ACCESS", "status": "FAILED"})
+            if x.get("created_at", "") >= cutoff_5m
+        ]
+        if len(recent_ffails) >= 3:
+            _create_or_update_threat_alert(
+                uid, name, "Multiple Failed File Access",
+                f"{name} ({uid}) had {len(recent_ffails)} failed file access attempts within 5 minutes from IP {ip}.",
+                "HIGH", ip, det,
+            )
+
     # 2. Unauthorized Access Detection (restricted files, protected routes, admin pages -> HIGH)
     if atype == "UNAUTHORIZED_ACCESS":
         return _create_or_update_threat_alert(
@@ -401,6 +415,17 @@ def _record_behaviour_anomaly(emp_id, emp_name, anomaly_type, expected_behaviour
     db["behaviour_anomalies"].insert_one(doc)
     # pyrefly: ignore[unexpected-keyword]
     socketio.emit("behaviour_anomaly", {k: v for k, v in doc.items() if k != "_id"}, room="admins")
+    if anomaly_type in (
+        "Login Outside 9:00 AM – 5:00 PM", "Activity Time Anomaly",
+        "Daily File Limit Exceeded", "File Access Anomaly",
+        "Download Anomaly", "Login Anomaly",
+    ):
+        _create_or_update_threat_alert(
+            emp_id, emp_name, anomaly_type,
+            f"{actual_behaviour} {deviation_details}".strip(),
+            severity if severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW") else "HIGH",
+            "", det,
+        )
     return doc
 
 
@@ -1452,6 +1477,24 @@ def dashboard():
             return resp
         return render_template("employee.html", emp=emp, backend=DB_BACKEND)
     return render_template("dashboard.html", user=claims["sub"], name=claims.get("name", "Admin"), role="admin", backend=DB_BACKEND)
+
+
+@app.route("/api/employee/me")
+@login_required("employee")
+def api_employee_me():
+    emp_id = g.user.get("employee_id")
+    emp = db["employees"].find_one({"employee_id": emp_id})
+    if not emp:
+        return jsonify(error="employee not found"), 404
+    return jsonify({
+        "employee_id": emp["employee_id"],
+        "name": emp["name"],
+        "online_status": emp.get("online_status", "ONLINE"),
+        "last_login_date": emp.get("last_login_date") or "—",
+        "last_login_time": emp.get("last_login_time") or "—",
+        "last_logout_date": emp.get("last_logout_date") or "Active Session",
+        "last_logout_time": emp.get("last_logout_time") or "—",
+    })
 
 
 @app.route("/api/employee/verify-file-access", methods=["POST"])

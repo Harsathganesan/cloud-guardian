@@ -14,6 +14,7 @@
     <span>AI-Based Autonomous Cloud Security Guardian</span>
   </div>
   <div style="flex:1"></div>
+  <button class="btn small" id="empRefreshBtn" type="button" onclick="refreshEmployeeData()" title="Refresh your data" style="margin-right:8px">&#8635; Refresh</button>
   <span class="sev low" id="wsBadge">ONLINE</span>
 </header>
 
@@ -57,7 +58,7 @@
       <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
         <div class="card kpi-card">
           <div class="l">Login Date</div>
-          <div class="v" style="font-size:20px">{{ emp.last_login_date or '—' }}</div>
+          <div class="v" id="empLoginDate" style="font-size:20px">{{ emp.last_login_date or '—' }}</div>
         </div>
         <div class="card kpi-card">
           <div class="l">Login Time</div>
@@ -65,7 +66,7 @@
         </div>
         <div class="card kpi-card">
           <div class="l">Logout Date</div>
-          <div class="v" style="font-size:20px">{{ emp.last_logout_date or 'Active Session' }}</div>
+          <div class="v" id="empLogoutDate" style="font-size:20px">{{ emp.last_logout_date or 'Active Session' }}</div>
         </div>
         <div class="card kpi-card">
           <div class="l">Logout Time</div>
@@ -182,6 +183,29 @@ async function loadEmployeeFiles() {
     renderEmployeeFiles(d.files || []);
   } catch (e) {
     document.getElementById('empFileTable').innerHTML = '<div class="err">Failed to load file history.</div>';
+  }
+}
+
+async function refreshEmployeeData() {
+  const btn = document.getElementById('empRefreshBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch('/api/employee/me');
+    if (r.ok) {
+      const m = await r.json();
+      const ld = document.getElementById('empLoginDate');
+      const lt = document.getElementById('empLoginTime');
+      const od = document.getElementById('empLogoutDate');
+      const ot = document.getElementById('empLogoutTime');
+      if (ld) ld.textContent = m.last_login_date || '—';
+      if (lt) lt.textContent = m.last_login_time || '—';
+      if (od) od.textContent = m.last_logout_date || 'Active Session';
+      if (ot) ot.textContent = m.last_logout_time || '—';
+    }
+    await loadEmployeeFiles();
+  } catch (_) {
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

@@ -383,6 +383,45 @@ const loaders = {
       </tr>`).join('') || '<tr><td colspan="6" class="empty">No threat alerts found.</td></tr>'}
     </table>`;
   },
+  async live_alerts() {
+    const q = new URLSearchParams();
+    if ($('#laSearch').value.trim()) q.set('q', $('#laSearch').value.trim());
+    if ($('#laStatus').value) q.set('status', $('#laStatus').value);
+    const d = await api('/api/threat-alerts?' + q);
+    let rows = (d.alerts || []).filter(a => a.source !== 'ml_dataset');
+    const cat = $('#laCategory').value;
+    if (cat) rows = rows.filter(a => a.threatType === cat);
+    const activeCnt = rows.filter(a => a.status === 'ACTIVE').length;
+    const resolvedCnt = rows.filter(a => a.status === 'RESOLVED').length;
+    const failCnt = rows.filter(a => (a.threatType || '').includes('Failed') || a.threatType === 'Unauthorized Access').length;
+    const ubaCnt = rows.filter(a => (a.threatType || '').includes('Outside') || (a.threatType || '').includes('Anomaly') || (a.threatType || '').includes('Limit')).length;
+    $('#laSummary').innerHTML = [
+      ['Total Alerts', rows.length, 'var(--text)'],
+      ['Active Alerts', activeCnt, 'var(--critical)'],
+      ['Failed / Unauthorized', failCnt, 'var(--high)'],
+      ['Hours / File Anomalies', ubaCnt, 'var(--medium)'],
+      ['Resolved', resolvedCnt, 'var(--low)'],
+    ].map(([l, v, c]) => `<div class="card"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div></div>`).join('');
+
+    window._laAlertsById = Object.fromEntries(rows.map(a => [a.alert_id, a]));
+    const sevCls = v => (v || 'medium').toLowerCase();
+    $('#liveAlertList').innerHTML = rows.length ? `<table>
+      <tr><th>Alert Type</th><th>Employee</th><th>Details</th><th>IP</th><th>Detected At</th><th>Risk</th><th>Status</th><th>Actions</th></tr>
+      ${rows.map(a => `<tr style="cursor:pointer" onclick="viewAlertDetails(window._laAlertsById['${esc(a.alert_id)}'])">
+        <td><b>${esc(a.threatType)}</b></td>
+        <td>${esc(a.employeeName)} <span class="muted small">(${esc(a.userId)})</span></td>
+        <td class="small">${esc(a.description)}</td>
+        <td>${esc(a.ipAddress || '—')}</td>
+        <td class="small">${esc(fmt12(a.detectedAt))}</td>
+        <td><span class="sev ${sevCls(a.severity)}">${esc(a.severity)}</span></td>
+        <td><span class="sev ${a.status === 'RESOLVED' ? 'low' : 'high'}">${esc(a.status)}</span></td>
+        <td style="white-space:nowrap">
+          ${a.status !== 'RESOLVED' ? `<button class="btn small ok" onclick="event.stopPropagation();alertAction('${esc(a.alert_id)}','resolve')">Resolve</button>` : ''}
+          <button class="btn small bad" title="Delete alert" onclick="event.stopPropagation();deleteLiveAlert('${esc(a.alert_id)}')">&#128465;</button>
+        </td>
+      </tr>`).join('')}
+    </table>` : '<div class="muted" style="padding:14px">No security alerts recorded yet.</div>';
+  },
   async users() {
     try {
       const d = await api('/api/users');
@@ -555,33 +594,75 @@ async function deleteEmp(id) {
 $('#empSearch').oninput = $('#empFilter').onchange = () => loaders.employees();
 $('#ubaSearch').oninput = $('#ubaTypeFilter').onchange = $('#ubaStatusFilter').onchange = () => renderUbaTables();
 $('#clSearch').oninput = $('#clEmployee').onchange = $('#clType').onchange = $('#clDate').onchange = $('#clStatus').onchange = () => loaders.cloud_logs(1);
+$('#laSearch').oninput = $('#laCategory').onchange = $('#laStatus').onchange = () => loaders.live_alerts();
+
+async function deleteLiveAlert(id) {
+  const ok = await confirmDelete('Delete this alert from the Alerts Center?');
+  if (!ok) return;
+  await api(`/api/threat-alerts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  toast('Alert deleted');
+  loaders.live_alerts();
+}
+
+async function clearResolvedLiveAlerts() {
+  const ok = await confirmDelete('Delete all resolved alerts from the Alerts Center?');
+  if (!ok) return;
+  const d = await api('/api/threat-alerts?status=RESOLVED');
+  const resolved = (d.alerts || []).filter(a => a.source !== 'ml_dataset');
+  await Promise.all(resolved.map(a => api(`/api/threat-alerts/${encodeURIComponent(a.alert_id)}`, { method: 'DELETE' })));
+  toast(`Cleared ${resolved.length} resolved alerts`);
+  loaders.live_alerts();
+}
 
 // ---------------------------------------------------------------- Live Activity & Centered Alert Polling (cross-device / Vercel)
 const _seenAlertIds = new Set();
 let _alertsPrimed = false;
 let _lastLatestLogId = null;
+const _POPUP_ALERT_TYPES = new Set([
+  'Multiple Failed Logins',
+  'Multiple Failed File Access',
+  'Unauthorized Access',
+  'Login Outside 9:00 AM – 5:00 PM',
+  'Activity Time Anomaly',
+  'Daily File Limit Exceeded',
+  'File Access Anomaly',
+  'Download Anomaly',
+  'Login Anomaly',
+]);
 
 function showCenterAlertModal(a) {
   if (!a || !$('#liveAlertModal')) return;
   $('#liveAlertTitle').textContent = `${a.threatType || 'Security Alert'} [${(a.severity || 'HIGH').toUpperCase()}]`;
-  $('#liveAlertMsg').textContent = a.description || 'Suspicious login activity detected.';
+  $('#liveAlertMsg').textContent = a.description || 'Suspicious activity detected.';
   $('#liveAlertMeta').textContent = `User: ${a.employeeName || a.userId || 'Unknown'} · IP: ${a.ipAddress || '—'} · Time: ${a.detectedAt || 'Just now'}`;
   $('#liveAlertModal').style.display = 'grid';
   const viewBtn = $('#liveAlertViewBtn');
   if (viewBtn) {
     viewBtn.onclick = () => {
       $('#liveAlertModal').style.display = 'none';
-      const btn = document.querySelector('#tabs button[data-tab="alerts"]');
+      const btn = document.querySelector('#tabs button[data-tab="live_alerts"]') || document.querySelector('#tabs button[data-tab="alerts"]');
       if (btn) btn.click();
     };
   }
 }
 
 function _refreshCurrentActiveTab() {
-  const activePanel = document.querySelector('.panel.active');
+  const activePanel = document.querySelector('.tab.active');
   if (!activePanel) return;
   const tabName = activePanel.id.replace('tab-', '');
   if (loaders[tabName]) loaders[tabName]();
+}
+
+async function refreshAdminData() {
+  const btn = $('#adminRefreshBtn');
+  if (btn) btn.disabled = true;
+  try {
+    await _refreshCurrentActiveTab();
+    await pollLiveActivityAndAlerts();
+    toast('Data refreshed');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function pollLiveActivityAndAlerts() {
@@ -605,8 +686,7 @@ async function pollLiveActivityAndAlerts() {
       _alertsPrimed = true;
     } else {
       const fresh = items.find(a =>
-        a.alert_id && !_seenAlertIds.has(a.alert_id) &&
-        (a.threatType === 'Multiple Failed Logins' || a.threatType === 'Unauthorized Access')
+        a.alert_id && !_seenAlertIds.has(a.alert_id) && _POPUP_ALERT_TYPES.has(a.threatType)
       );
       items.forEach(a => {
         if (a.alert_id && !_seenAlertIds.has(a.alert_id)) {
@@ -645,12 +725,12 @@ socket.on('behaviour_anomaly', data => {
 socket.on('threat_alert', data => {
   toast(`THREAT ALERT [${data.severity}]: ${data.threatType} — ${data.employeeName}`);
   if (data.alert_id && !_seenAlertIds.has(data.alert_id) &&
-      (data.threatType === 'Multiple Failed Logins' || data.threatType === 'Unauthorized Access') &&
-      data.status === 'ACTIVE') {
+      _POPUP_ALERT_TYPES.has(data.threatType) && data.status === 'ACTIVE') {
     _seenAlertIds.add(data.alert_id);
     showCenterAlertModal(data);
   }
   if ($('#tab-alerts').classList.contains('active')) loaders.alerts();
+  if ($('#tab-live_alerts')?.classList.contains('active')) loaders.live_alerts();
   if ($('#tab-overview').classList.contains('active')) loaders.overview();
 });
 socket.on('risk_assessment', data => {
