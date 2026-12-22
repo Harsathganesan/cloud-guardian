@@ -92,7 +92,9 @@ function fmtHr12(h) {
 }
 
 async function api(url, opts) {
-  const r = await fetch(url, opts);
+  const o = Object.assign({}, opts || {});
+  o.headers = Object.assign({'X-Portal': 'admin'}, o.headers || {});
+  const r = await fetch(url, o);
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) location.href = '/admin/login';
   if (!r.ok) throw new Error(data.error || r.statusText);
@@ -598,8 +600,9 @@ async function pollActiveLoginAlerts() {
 pollActiveLoginAlerts();
 setInterval(pollActiveLoginAlerts, 5000);
 
-// ---------------------------------------------------------------- Socket.IO real-time monitoring
-const socket = io();
+// ---------------------------------------------------------------- Socket.IO real-time monitoring (local server only; Vercel uses 5s polling)
+const _isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+const socket = _isLocalHost && typeof io === 'function' ? io() : { on: () => {} };
 socket.on('employee_status', data => {
   toast(`${data.name} (${data.employee_id}) is now ${data.online_status}`);
   if ($('#tab-employees').classList.contains('active')) loaders.employees();

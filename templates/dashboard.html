@@ -32,7 +32,7 @@
         <span style="font-weight:600;font-size:13px">{{ name or user }}</span>
         <span class="pill">{{ role | upper }}</span>
       </div>
-      <a class="btn small bad" style="text-align:center" href="{{ url_for('logout') }}">Sign out</a>
+      <a class="btn small bad" style="text-align:center" href="{{ url_for('logout') }}" onclick="document.cookie='cg_logout_portal=admin;path=/;max-age=30'">Sign out</a>
     </div>
   </aside>
 
@@ -310,6 +310,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="{{ url_for('static', filename='app.js', v='20261222g') }}"></script>
+<script src="{{ url_for('static', filename='app.js', v='20261222h') }}"></script>
 </body>
 </html>

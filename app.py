@@ -116,11 +116,13 @@ def decode_jwt(token):
         return None
 
 
-def _extract_token():
+def _extract_token(prefer_admin=False):
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
         return auth[7:].strip()
-    return request.cookies.get("auth_token")
+    if prefer_admin or request.headers.get("X-Portal") == "admin":
+        return request.cookies.get("admin_auth_token") or request.cookies.get("auth_token")
+    return request.cookies.get("auth_token") or request.cookies.get("admin_auth_token")
 
 
 CLOUD_ACTIVITY_TYPES = {
@@ -754,7 +756,7 @@ def login_required(min_role="employee"):
     def deco(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
-            token = _extract_token()
+            token = _extract_token(prefer_admin=(min_role == "admin"))
             claims = decode_jwt(token)
             if not claims or claims.get("role") not in ROLES:
                 if request.path.startswith("/api/"):
@@ -1347,6 +1349,7 @@ def admin_login():
             token = create_jwt(adm["username"], "admin", adm.get("name", "Administrator"))
             resp = redirect(url_for("dashboard"))
             resp.set_cookie("auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
+            resp.set_cookie("admin_auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
             return resp
         _record_fail_attempt(rl_key)
         record_cloud_log(
@@ -1413,15 +1416,24 @@ def api_auth_login():
 
 @app.route("/logout")
 def logout():
-    claims = decode_jwt(_extract_token())
-    target = "login"
+    is_admin_portal = request.args.get("portal") == "admin" or request.cookies.get("cg_logout_portal") == "admin"
+    claims = decode_jwt(_extract_token(prefer_admin=is_admin_portal))
+    target = "admin_login" if is_admin_portal else "login"
     if claims:
-        if claims.get("role") == "employee" and claims.get("employee_id"):
+        if claims.get("role") == "employee" and claims.get("employee_id") and not is_admin_portal:
             _record_employee_logout(claims["employee_id"], claims.get("session_id"), reason="manual")
         elif claims.get("role") == "admin":
             target = "admin_login"
     resp = redirect(url_for(target))
-    resp.delete_cookie("auth_token")
+    resp.delete_cookie("cg_logout_portal")
+    if is_admin_portal or (claims and claims.get("role") == "admin"):
+        resp.delete_cookie("admin_auth_token")
+        # Only clear auth_token if it belongs to admin (preserve active employee tab session)
+        emp_claims = decode_jwt(request.cookies.get("auth_token"))
+        if not emp_claims or emp_claims.get("role") == "admin":
+            resp.delete_cookie("auth_token")
+    else:
+        resp.delete_cookie("auth_token")
     return resp
 
 
@@ -2850,22 +2862,13 @@ def api_reanalyze():
 
 @app.before_request
 def _ensure_vercel_ready():
-    """On Vercel cold start with an empty DB, seed only the minimal admin/config once."""
+    """On Vercel cold start with an empty DB, seed default admin and initial dataset once."""
     if not os.environ.get("VERCEL") or getattr(app, "_vercel_checked", False):
         return
     app._vercel_checked = True
     try:
-        if db["admins"].count() == 0:
-            db["admins"].insert_one({
-                "username": "admin",
-                "name": "System Administrator",
-                "email": "admin@cloudguardian.local",
-                "password_hash": generate_password_hash("Admin@123"),
-                "role": "admin",
-                "created_at": datetime.utcnow().isoformat(timespec="seconds"),
-            })
-        if current_config() is None:
-            save_config(sample_cloud_config())
+        if db["admins"].count() == 0 or db["events"].count() == 0:
+            bootstrap()
     except Exception:
         pass
 
