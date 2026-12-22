@@ -665,13 +665,17 @@ async function refreshAdminData() {
   }
 }
 
+function _alertSig(a) {
+  return `${a.alert_id || ''}:${a.detectedAt || a.created_at || ''}`;
+}
+
 async function pollLiveActivityAndAlerts() {
   try {
     const [alertsRes, logsRes] = await Promise.all([
       api('/api/threat-alerts?status=ACTIVE'),
       api('/api/cloud-logs?page=1&per_page=1'),
     ]);
-    const items = alertsRes.items || [];
+    const items = alertsRes.alerts || alertsRes.items || [];
     const latestLog = (logsRes.items || [])[0];
     const latestLogId = latestLog ? latestLog.log_id : null;
 
@@ -682,16 +686,17 @@ async function pollLiveActivityAndAlerts() {
     if (latestLogId) _lastLatestLogId = latestLogId;
 
     if (!_alertsPrimed) {
-      items.forEach(a => { if (a.alert_id) _seenAlertIds.add(a.alert_id); });
+      items.forEach(a => { if (a.alert_id) _seenAlertIds.add(_alertSig(a)); });
       _alertsPrimed = true;
     } else {
       const fresh = items.find(a =>
-        a.alert_id && !_seenAlertIds.has(a.alert_id) && _POPUP_ALERT_TYPES.has(a.threatType)
+        a.alert_id && !_seenAlertIds.has(_alertSig(a)) && _POPUP_ALERT_TYPES.has(a.threatType)
       );
       items.forEach(a => {
-        if (a.alert_id && !_seenAlertIds.has(a.alert_id)) {
+        const sig = _alertSig(a);
+        if (a.alert_id && !_seenAlertIds.has(sig)) {
           changed = true;
-          _seenAlertIds.add(a.alert_id);
+          _seenAlertIds.add(sig);
         }
       });
       if (fresh) showCenterAlertModal(fresh);
@@ -724,9 +729,10 @@ socket.on('behaviour_anomaly', data => {
 });
 socket.on('threat_alert', data => {
   toast(`THREAT ALERT [${data.severity}]: ${data.threatType} — ${data.employeeName}`);
-  if (data.alert_id && !_seenAlertIds.has(data.alert_id) &&
+  const sig = _alertSig(data);
+  if (data.alert_id && !_seenAlertIds.has(sig) &&
       _POPUP_ALERT_TYPES.has(data.threatType) && data.status === 'ACTIVE') {
-    _seenAlertIds.add(data.alert_id);
+    _seenAlertIds.add(sig);
     showCenterAlertModal(data);
   }
   if ($('#tab-alerts').classList.contains('active')) loaders.alerts();
