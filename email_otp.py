@@ -71,42 +71,32 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     impact = plan.get("expected_impact", "")
 
     msg = EmailMessage()
-    msg["Subject"] = f"[Action Required] Cloud Guardian Incident {inc_id} ({sev}) - Approval Needed"
-    msg["From"] = f"Cloud Guardian AI Agent <{sender}>"
+    msg["Subject"] = f"Action Needed: {inc_id} ({sev}) - {target}"
+    msg["From"] = f"Cloud Guardian AI <{sender}>"
     msg["To"] = admin_email
 
     msg.set_content(
-        f"Autonomous AI Security Agent - Remediation Approval Request\n\n"
-        f"Incident ID: {inc_id}\n"
-        f"Affected User / Resource: {target}\n"
-        f"Risk Score / Severity: {score}/100 ({sev})\n"
-        f"Threat Description: {desc}\n\n"
-        f"AI Analysis: {analysis}\n"
-        f"Root Cause: {root_cause}\n"
-        f"Proposed Remediation: {action_title}\n"
-        f"Expected Impact: {impact}\n\n"
-        f"Confirm Remediation: {confirm_url}\n"
-        f"Reject: {reject_url}\n\n"
-        f"This single-use approval link expires in {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes.\n"
+        f"Cloud Guardian AI detected a security issue:\n\n"
+        f"Incident: {inc_id} ({sev}, Risk {score}/100)\n"
+        f"Target: {target}\n"
+        f"Issue: {desc}\n"
+        f"Fix: {action_title}\n\n"
+        f"Confirm (OTP will be sent): {confirm_url}\n"
+        f"Reject: {reject_url}\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff">Autonomous AI Security Agent &ndash; Approval Required</h2>
-          <p style="margin:0 0 16px;color:#9bb0cf;font-size:13px">Incident ID: <b style="color:#fff">{inc_id}</b> &middot; Risk: <b style="color:#ff5c77">{score}/100 ({sev})</b></p>
-          <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:16px">
-            <tr><td style="padding:6px 0;color:#9bb0cf;width:165px">Affected User / Resource</td><td><b>{target}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Threat Description</td><td>{desc}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">AI Analysis</td><td>{analysis}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Root Cause</td><td>{root_cause}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Proposed Remediation</td><td><b style="color:#58d68d">{action_title}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Expected Impact</td><td>{impact}</td></tr>
-          </table>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;margin:18px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:12px 22px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm Remediation</a>
-            <a href="{reject_url}" style="display:inline-block;padding:12px 22px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
+          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
+          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
+          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
+          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
+          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
+            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
           </div>
-          <p style="font-size:12px;color:#9bb0cf">Single-use approval token valid for {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes. Admin sign-in is required to authorize execution.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
         </div>
         """,
         subtype="html",
@@ -125,33 +115,26 @@ def send_user_resolved_email(user_email, user_name=""):
     greeting = f"Hello {user_name}," if user_name else "Hello,"
     msg = EmailMessage()
     msg["Subject"] = "Security Issue Resolved \u2013 Cloud Guardian"
-    msg["From"] = f"Cloud Guardian Security Team <{sender}>"
+    msg["From"] = f"Cloud Guardian Security <{sender}>"
     msg["To"] = user_email
 
     msg.set_content(
         f"{greeting}\n\n"
-        "A security issue related to your account was detected and addressed by our Cloud Guardian security system.\n\n"
-        "The required security action was successfully completed and recovery was verified.\n\n"
-        "Your account security status has been updated.\n\n"
-        "If you did not perform the activity that triggered this alert, please contact the administrator.\n\n"
-        "Regards,\n"
+        "A security issue on your Cloud Guardian account has been fixed and verified.\n"
+        "Your account is now safe. If you didn't do this activity, contact your admin.\n\n"
         "Cloud Guardian Security Team\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 10px;color:#58d68d">Security Issue Resolved &ndash; Cloud Guardian</h2>
-          <p style="font-size:14.5px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            A security issue related to your account was detected and addressed by our Cloud Guardian security system.
+        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
+          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
+          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
+            A security issue on your account was fixed and verified by Cloud Guardian.
           </p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            The required security action was successfully completed and recovery was verified. Your account security status has been updated.
+          <p style="font-size:13px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator.
           </p>
-          <p style="font-size:13.5px;color:#9bb0cf;line-height:1.6">
-            If you did not perform the activity that triggered this alert, please contact the administrator.
-          </p>
-          <p style="margin-top:16px;font-size:13.5px;color:#e6edf7">Regards,<br><b>Cloud Guardian Security Team</b></p>
         </div>
         """,
         subtype="html",
@@ -250,42 +233,32 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     impact = plan.get("expected_impact", "")
 
     msg = EmailMessage()
-    msg["Subject"] = f"[Action Required] Cloud Guardian Incident {inc_id} ({sev}) - Approval Needed"
-    msg["From"] = f"Cloud Guardian AI Agent <{sender}>"
+    msg["Subject"] = f"Action Needed: {inc_id} ({sev}) - {target}"
+    msg["From"] = f"Cloud Guardian AI <{sender}>"
     msg["To"] = admin_email
 
     msg.set_content(
-        f"Autonomous AI Security Agent - Remediation Approval Request\n\n"
-        f"Incident ID: {inc_id}\n"
-        f"Affected User / Resource: {target}\n"
-        f"Risk Score / Severity: {score}/100 ({sev})\n"
-        f"Threat Description: {desc}\n\n"
-        f"AI Analysis: {analysis}\n"
-        f"Root Cause: {root_cause}\n"
-        f"Proposed Remediation: {action_title}\n"
-        f"Expected Impact: {impact}\n\n"
-        f"Confirm Remediation: {confirm_url}\n"
-        f"Reject: {reject_url}\n\n"
-        f"This single-use approval link expires in {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes.\n"
+        f"Cloud Guardian AI detected a security issue:\n\n"
+        f"Incident: {inc_id} ({sev}, Risk {score}/100)\n"
+        f"Target: {target}\n"
+        f"Issue: {desc}\n"
+        f"Fix: {action_title}\n\n"
+        f"Confirm (OTP will be sent): {confirm_url}\n"
+        f"Reject: {reject_url}\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff">Autonomous AI Security Agent &ndash; Approval Required</h2>
-          <p style="margin:0 0 16px;color:#9bb0cf;font-size:13px">Incident ID: <b style="color:#fff">{inc_id}</b> &middot; Risk: <b style="color:#ff5c77">{score}/100 ({sev})</b></p>
-          <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:16px">
-            <tr><td style="padding:6px 0;color:#9bb0cf;width:165px">Affected User / Resource</td><td><b>{target}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Threat Description</td><td>{desc}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">AI Analysis</td><td>{analysis}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Root Cause</td><td>{root_cause}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Proposed Remediation</td><td><b style="color:#58d68d">{action_title}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Expected Impact</td><td>{impact}</td></tr>
-          </table>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;margin:18px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:12px 22px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm Remediation</a>
-            <a href="{reject_url}" style="display:inline-block;padding:12px 22px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
+          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
+          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
+          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
+          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
+          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
+            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
           </div>
-          <p style="font-size:12px;color:#9bb0cf">Single-use approval token valid for {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes. Admin sign-in is required to authorize execution.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
         </div>
         """,
         subtype="html",
@@ -304,33 +277,26 @@ def send_user_resolved_email(user_email, user_name=""):
     greeting = f"Hello {user_name}," if user_name else "Hello,"
     msg = EmailMessage()
     msg["Subject"] = "Security Issue Resolved \u2013 Cloud Guardian"
-    msg["From"] = f"Cloud Guardian Security Team <{sender}>"
+    msg["From"] = f"Cloud Guardian Security <{sender}>"
     msg["To"] = user_email
 
     msg.set_content(
         f"{greeting}\n\n"
-        "A security issue related to your account was detected and addressed by our Cloud Guardian security system.\n\n"
-        "The required security action was successfully completed and recovery was verified.\n\n"
-        "Your account security status has been updated.\n\n"
-        "If you did not perform the activity that triggered this alert, please contact the administrator.\n\n"
-        "Regards,\n"
+        "A security issue on your Cloud Guardian account has been fixed and verified.\n"
+        "Your account is now safe. If you didn't do this activity, contact your admin.\n\n"
         "Cloud Guardian Security Team\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 10px;color:#58d68d">Security Issue Resolved &ndash; Cloud Guardian</h2>
-          <p style="font-size:14.5px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            A security issue related to your account was detected and addressed by our Cloud Guardian security system.
+        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
+          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
+          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
+            A security issue on your account was fixed and verified by Cloud Guardian.
           </p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            The required security action was successfully completed and recovery was verified. Your account security status has been updated.
+          <p style="font-size:13px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator.
           </p>
-          <p style="font-size:13.5px;color:#9bb0cf;line-height:1.6">
-            If you did not perform the activity that triggered this alert, please contact the administrator.
-          </p>
-          <p style="margin-top:16px;font-size:13.5px;color:#e6edf7">Regards,<br><b>Cloud Guardian Security Team</b></p>
         </div>
         """,
         subtype="html",
@@ -415,42 +381,32 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     impact = plan.get("expected_impact", "")
 
     msg = EmailMessage()
-    msg["Subject"] = f"[Action Required] Cloud Guardian Incident {inc_id} ({sev}) - Approval Needed"
-    msg["From"] = f"Cloud Guardian AI Agent <{sender}>"
+    msg["Subject"] = f"Action Needed: {inc_id} ({sev}) - {target}"
+    msg["From"] = f"Cloud Guardian AI <{sender}>"
     msg["To"] = admin_email
 
     msg.set_content(
-        f"Autonomous AI Security Agent - Remediation Approval Request\n\n"
-        f"Incident ID: {inc_id}\n"
-        f"Affected User / Resource: {target}\n"
-        f"Risk Score / Severity: {score}/100 ({sev})\n"
-        f"Threat Description: {desc}\n\n"
-        f"AI Analysis: {analysis}\n"
-        f"Root Cause: {root_cause}\n"
-        f"Proposed Remediation: {action_title}\n"
-        f"Expected Impact: {impact}\n\n"
-        f"Confirm Remediation: {confirm_url}\n"
-        f"Reject: {reject_url}\n\n"
-        f"This single-use approval link expires in {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes.\n"
+        f"Cloud Guardian AI detected a security issue:\n\n"
+        f"Incident: {inc_id} ({sev}, Risk {score}/100)\n"
+        f"Target: {target}\n"
+        f"Issue: {desc}\n"
+        f"Fix: {action_title}\n\n"
+        f"Confirm (OTP will be sent): {confirm_url}\n"
+        f"Reject: {reject_url}\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff">Autonomous AI Security Agent &ndash; Approval Required</h2>
-          <p style="margin:0 0 16px;color:#9bb0cf;font-size:13px">Incident ID: <b style="color:#fff">{inc_id}</b> &middot; Risk: <b style="color:#ff5c77">{score}/100 ({sev})</b></p>
-          <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:16px">
-            <tr><td style="padding:6px 0;color:#9bb0cf;width:165px">Affected User / Resource</td><td><b>{target}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Threat Description</td><td>{desc}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">AI Analysis</td><td>{analysis}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Root Cause</td><td>{root_cause}</td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Proposed Remediation</td><td><b style="color:#58d68d">{action_title}</b></td></tr>
-            <tr><td style="padding:6px 0;color:#9bb0cf">Expected Impact</td><td>{impact}</td></tr>
-          </table>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;margin:18px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:12px 22px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm Remediation</a>
-            <a href="{reject_url}" style="display:inline-block;padding:12px 22px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
+          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
+          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
+          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
+          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
+          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
+            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
           </div>
-          <p style="font-size:12px;color:#9bb0cf">Single-use approval token valid for {Config.AGENT_APPROVAL_EXPIRY_MIN} minutes. Admin sign-in is required to authorize execution.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
         </div>
         """,
         subtype="html",
@@ -469,33 +425,26 @@ def send_user_resolved_email(user_email, user_name=""):
     greeting = f"Hello {user_name}," if user_name else "Hello,"
     msg = EmailMessage()
     msg["Subject"] = "Security Issue Resolved \u2013 Cloud Guardian"
-    msg["From"] = f"Cloud Guardian Security Team <{sender}>"
+    msg["From"] = f"Cloud Guardian Security <{sender}>"
     msg["To"] = user_email
 
     msg.set_content(
         f"{greeting}\n\n"
-        "A security issue related to your account was detected and addressed by our Cloud Guardian security system.\n\n"
-        "The required security action was successfully completed and recovery was verified.\n\n"
-        "Your account security status has been updated.\n\n"
-        "If you did not perform the activity that triggered this alert, please contact the administrator.\n\n"
-        "Regards,\n"
+        "A security issue on your Cloud Guardian account has been fixed and verified.\n"
+        "Your account is now safe. If you didn't do this activity, contact your admin.\n\n"
         "Cloud Guardian Security Team\n"
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 10px;color:#58d68d">Security Issue Resolved &ndash; Cloud Guardian</h2>
-          <p style="font-size:14.5px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            A security issue related to your account was detected and addressed by our Cloud Guardian security system.
+        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
+          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
+          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
+            A security issue on your account was fixed and verified by Cloud Guardian.
           </p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.6">
-            The required security action was successfully completed and recovery was verified. Your account security status has been updated.
+          <p style="font-size:13px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator.
           </p>
-          <p style="font-size:13.5px;color:#9bb0cf;line-height:1.6">
-            If you did not perform the activity that triggered this alert, please contact the administrator.
-          </p>
-          <p style="margin-top:16px;font-size:13.5px;color:#e6edf7">Regards,<br><b>Cloud Guardian Security Team</b></p>
         </div>
         """,
         subtype="html",

@@ -24,8 +24,9 @@
     {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
 
     {% if not blocked %}
-    <form method="post" action="{{ url_for('stepup_verify_otp') }}" autocomplete="off" style="display:flex;flex-direction:column;gap:12px">
+    <form method="post" action="{{ form_action or url_for('stepup_verify_otp') }}" autocomplete="off" style="display:flex;flex-direction:column;gap:12px">
       <input type="hidden" name="cid" value="{{ cid }}">
+      {% if rid %}<input type="hidden" name="rid" value="{{ rid }}">{% endif %}
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label style="font-size:12.5px;color:var(--muted);font-weight:600;display:flex;flex-direction:column;gap:6px">
         6-Digit Verification OTP

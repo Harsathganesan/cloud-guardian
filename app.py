@@ -3732,17 +3732,61 @@ def agent_email_decision(decision):
     token = request.args.get("token", "").strip()
     claims = decode_jwt(_extract_token(prefer_admin=True))
     actor = claims["sub"] if (claims and claims.get("role") == "admin") else "email_admin_token"
-    ok, message, code, inc = security_agent.handle_approval_decision(
-        db, rid, decision, raw_token=token, actor=actor, require_token=True,
-    )
+
+    if decision == "reject":
+        ok, message, code, inc = security_agent.handle_approval_decision(
+            db, rid, "reject", raw_token=token, actor=actor, require_token=True,
+        )
+        if not ok:
+            return render_template("stepup_otp.html", cid="", blocked=True, title="Approval Verification Failed", error=message), code
+        return render_template(
+            "stepup_otp.html", cid="", blocked=True,
+            title="Remediation Rejected",
+            subtitle=f"Incident {(inc or {}).get('incident_id', '')}",
+            msg=message,
+        ), 200
+
+    ok, message, code, inc = security_agent.begin_email_confirm_otp(db, rid, token, actor=actor)
     if not ok:
         return render_template("stepup_otp.html", cid="", blocked=True, title="Approval Verification Failed", error=message), code
-    return render_template(
+    csrf_tok = secrets.token_urlsafe(24)
+    resp = Response(render_template(
+        "stepup_otp.html",
+        cid="", rid=rid, csrf_token=csrf_tok, blocked=False,
+        form_action=url_for("agent_approval_verify_otp"),
+        title="Admin OTP Verification",
+        subtitle=f"Incident {(inc or {}).get('incident_id', '')} — Enter the 6-digit OTP sent to your email.",
+        msg=message,
+    ), status=200)
+    resp.set_cookie("cg_agent_csrf", csrf_tok, httponly=True, samesite="Lax", max_age=600)
+    return resp
+
+
+@app.route("/agent/approval/verify-otp", methods=["POST"])
+def agent_approval_verify_otp():
+    rid = request.form.get("rid", "").strip()
+    otp = request.form.get("otp", "").strip()
+    csrf_form = request.form.get("csrf_token", "").strip()
+    csrf_cookie = request.cookies.get("cg_agent_csrf", "").strip()
+    if not csrf_form or not csrf_cookie or not hmac.compare_digest(csrf_form, csrf_cookie):
+        return render_template("stepup_otp.html", cid="", blocked=True, title="Verification Failed", error="Invalid CSRF security token."), 403
+    ok, message, code, inc = security_agent.complete_email_confirm_otp(db, rid, otp)
+    if not ok:
+        blocked = code in (403, 400) and ("expired" in message.lower() or "maximum" in message.lower() or "invalid or already" in message.lower())
+        return render_template(
+            "stepup_otp.html", cid="", rid=rid, csrf_token=csrf_cookie, blocked=blocked,
+            form_action=url_for("agent_approval_verify_otp"),
+            title="Admin OTP Verification",
+            error=message,
+        ), code
+    resp = Response(render_template(
         "stepup_otp.html", cid="", blocked=True,
-        title="Autonomous Remediation Verified & Resolved" if (inc or {}).get("status") == "RESOLVED" else f"Agent Action: {(inc or {}).get('status', decision.upper())}",
+        title="Success \u2013 Issue Resolved",
         subtitle=f"Incident {(inc or {}).get('incident_id', '')}",
         msg=message,
-    ), 200
+    ), status=200)
+    resp.delete_cookie("cg_agent_csrf")
+    return resp
 
 
 @app.route("/api/agent/dashboard")

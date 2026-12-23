@@ -6,10 +6,14 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from werkzeug.security import check_password_hash, generate_password_hash
+
 import misconfig
 from config import Config
 from email_otp import (
+    generate_otp,
     send_admin_approval_email,
+    send_otp_email,
     send_recovery_failed_email,
     send_user_resolved_email,
 )
@@ -501,4 +505,94 @@ def handle_approval_decision(db, request_id, decision, raw_token=None, actor="ad
 
     updated = execute_and_verify(db, req["incident_id"], actor=actor)
     return True, f"Remediation executed. Incident status: {updated.get('status')}", 200, updated
+
+
+def begin_email_confirm_otp(db, request_id, raw_token, actor="email_admin"):
+    """Validate single-use Confirm email link, send 6-digit OTP to Admin email, and await OTP verification."""
+    with _agent_lock:
+        req = db["approval_requests"].find_one({"request_id": request_id})
+        if not req:
+            return False, "Approval request not found.", 404, None
+        if req.get("used"):
+            return False, "Duplicate action blocked: this approval link has already been used.", 409, None
+
+        now = _now_utc()
+        exp_dt = datetime.fromisoformat(str(req["expires_at_iso"]))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now > exp_dt:
+            db["approval_requests"].update_one({"request_id": request_id}, {"$set": {"used": True, "status": "EXPIRED"}})
+            return False, "Approval link has expired.", 400, None
+
+        if not raw_token or not hmac.compare_digest(_hash_token(raw_token), req.get("token_hash", "")):
+            return False, "Invalid or tampered approval token.", 403, None
+
+        inc = db["security_incidents"].find_one({"incident_id": req["incident_id"]})
+        if not inc or inc.get("status") != "PENDING_APPROVAL":
+            return False, "Incident is no longer pending approval.", 409, inc
+
+        otp = generate_otp()
+        otp_exp = (now + timedelta(minutes=Config.OTP_EXPIRY_MINUTES)).isoformat()
+        db["approval_requests"].update_one(
+            {"request_id": request_id},
+            {"$set": {
+                "used": True,
+                "status": "AWAITING_ADMIN_OTP",
+                "otp_hash": generate_password_hash(otp),
+                "otp_attempts": 0,
+                "otp_max_attempts": 3,
+                "otp_used": False,
+                "otp_expires_at_iso": otp_exp,
+            }},
+        )
+        _audit(db, req["incident_id"], actor, "ADMIN_OTP_SENT", "PENDING_APPROVAL", "6-digit confirmation OTP sent to Admin")
+
+    admin_emails = [
+        a["email"] for a in db["admins"].find()
+        if a.get("email") and a["email"] != "admin@cloudguardian.local" and a.get("is_verified", True)
+    ]
+    admin_email = admin_emails[0] if admin_emails else Config.ADMIN_ALERT_EMAIL
+    if admin_email:
+        send_otp_email(admin_email, otp, "Admin")
+    return True, "Enter the 6-digit OTP sent to your admin email to execute remediation.", 200, inc
+
+
+def complete_email_confirm_otp(db, request_id, otp_code, actor="email_admin_otp"):
+    """Verify Admin 6-digit OTP and execute autonomous self-healing + recovery verification."""
+    with _agent_lock:
+        req = db["approval_requests"].find_one({"request_id": request_id})
+        if not req or req.get("status") != "AWAITING_ADMIN_OTP" or req.get("otp_used"):
+            return False, "Invalid or already completed OTP verification.", 403, None
+
+        now = _now_utc()
+        exp_dt = datetime.fromisoformat(str(req["otp_expires_at_iso"]))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now > exp_dt:
+            db["approval_requests"].update_one({"request_id": request_id}, {"$set": {"status": "EXPIRED", "otp_used": True}})
+            return False, "Verification OTP expired.", 400, None
+
+        attempts = int(req.get("otp_attempts", 0))
+        max_att = int(req.get("otp_max_attempts", 3))
+        if not str(otp_code or "").isdigit() or not check_password_hash(req.get("otp_hash", ""), str(otp_code).strip()):
+            attempts += 1
+            db["approval_requests"].update_one({"request_id": request_id}, {"$set": {"otp_attempts": attempts}})
+            if attempts >= max_att:
+                db["approval_requests"].update_one({"request_id": request_id}, {"$set": {"status": "BLOCKED", "otp_used": True}})
+                return False, "Maximum OTP attempts exceeded.", 403, None
+            return False, f"Incorrect OTP. {max_att - attempts} attempt(s) remaining.", 400
+
+        db["approval_requests"].update_one(
+            {"request_id": request_id},
+            {"$set": {"otp_used": True, "status": "APPROVED", "decided_by": actor, "decided_at": now.isoformat()}},
+        )
+        db["security_incidents"].update_one(
+            {"incident_id": req["incident_id"]},
+            {"$set": {"status": "APPROVED", "updated_at": now.isoformat()}},
+        )
+        db["remediation_plans"].update_one({"incident_id": req["incident_id"]}, {"$set": {"status": "APPROVED"}})
+        _audit(db, req["incident_id"], actor, "REMEDIATION_APPROVED_OTP", "APPROVED", f"Verified by {actor}")
+
+    updated = execute_and_verify(db, req["incident_id"], actor=actor)
+    return True, f"Success! Remediation completed and verified ({updated.get('status')}).", 200, updated
 

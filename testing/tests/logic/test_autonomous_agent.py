@@ -1,5 +1,6 @@
 """Automated tests for Autonomous AI Security Agent & Admin Approval Self-Healing."""
 from datetime import datetime, timedelta, timezone
+import re
 
 # pyrefly: ignore[missing-import]
 import httpx
@@ -11,14 +12,17 @@ import pytest
 def test_agent_01_full_workflow_email_approval_heal_verify_and_user_notify(
     base_url, admin_client, app_module, fresh_employee, monkeypatch
 ):
-    """Security Event -> AI Plan -> Admin Email -> Admin Confirm -> Self-Healing -> Recovery Verification -> User Email."""
+    """Security Event -> AI Plan -> Admin Email -> Confirm -> OTP Verify (no login needed) -> Self-Heal -> User Email."""
     import security_agent
     emp_id = fresh_employee["employee_id"]
 
     admin_emails = []
+    admin_otps = []
     user_emails = []
     monkeypatch.setattr(security_agent, "send_admin_approval_email",
                         lambda to, inc, plan, c_url, r_url: admin_emails.append({"to": to, "c": c_url, "r": r_url, "inc": inc["incident_id"]}))
+    monkeypatch.setattr(security_agent, "send_otp_email",
+                        lambda to, otp, name="": admin_otps.append({"to": to, "otp": otp}))
     monkeypatch.setattr(security_agent, "send_user_resolved_email",
                         lambda to, name="": user_emails.append({"to": to, "name": name}))
 
@@ -42,15 +46,28 @@ def test_agent_01_full_workflow_email_approval_heal_verify_and_user_notify(
         assert emp_c.get("/api/agent/dashboard").status_code == 403
         assert emp_c.post(f"/api/agent/approve/{inc['approval_request_id']}").status_code == 403
 
-    # Admin confirms via single-use email token link
+    # Admin clicks Confirm from email (fresh unauthenticated client — no Admin login required!)
     c_url = admin_emails[0]["c"]
     c_path = "/" + c_url.split("/", 3)[-1]
-    r_conf = admin_client.get(c_path)
-    assert r_conf.status_code == 200
+    with httpx.Client(base_url=base_url, follow_redirects=False, timeout=10.0) as mail_c:
+        r_conf = mail_c.get(c_path)
+        assert r_conf.status_code == 200
+        assert len(admin_otps) == 1
+        m_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', r_conf.text)
+        assert m_csrf is not None
 
-    # Duplicate confirmation / replay must be blocked (409)
-    r_dup = admin_client.get(c_path)
-    assert r_dup.status_code == 409
+        # Duplicate confirmation / replay must be blocked (409)
+        r_dup = mail_c.get(c_path)
+        assert r_dup.status_code == 409
+
+        # Submit Admin OTP -> executes remediation, verifies recovery, notifies user
+        r_otp = mail_c.post("/agent/approval/verify-otp", data={
+            "rid": inc["approval_request_id"],
+            "otp": admin_otps[0]["otp"],
+            "csrf_token": m_csrf.group(1),
+        })
+        assert r_otp.status_code == 200
+        assert "Resolved" in r_otp.text
 
     # Incident must now be RESOLVED, account locked, verification recorded, and user notified
     r_det = admin_client.get(f"/api/agent/incidents/{inc['incident_id']}")
