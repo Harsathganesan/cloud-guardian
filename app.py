@@ -1,10 +1,13 @@
 """AI-Based Autonomous Cloud Security Guardian + Admin & Employee Management System."""
 import csv
+import hashlib
+import hmac
 import io
 import ipaddress
 import json
 import os
 import re
+import secrets
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -22,9 +25,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import behaviour
 import misconfig
 import risk_engine
+import security_agent
 from config import Config
 from db import get_db
-from email_otp import generate_otp, send_otp_email
+from email_otp import generate_otp, send_otp_email, send_security_confirmation_email, send_security_lock_email
 from log_generator import generate_logs, sample_cloud_config
 from ml.engine import GuardianEngine, behaviour_profiles
 
@@ -281,7 +285,28 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
     db["threat_alerts"].insert_one(doc)
     # pyrefly: ignore[unexpected-keyword]
     socketio.emit("threat_alert", {k: v for k, v in doc.items() if k != "_id"}, room="admins")
+    if source != "ml_dataset" and severity in ("HIGH", "CRITICAL"):
+        try:
+            security_agent.process_security_event(db, {
+                "target_id": user_id,
+                "target_name": employee_name,
+                "event_type": threat_type,
+                "details": description,
+                "severity": severity,
+                "risk_score": 85 if severity == "CRITICAL" else 65,
+                "alert_id": doc["alert_id"],
+                "ip_address": ip_address,
+            }, url_builder=_agent_url_builder)
+        except Exception:
+            pass
     return doc
+
+
+def _agent_url_builder(decision, req_id, raw_token):
+    try:
+        return url_for("agent_email_decision", decision=decision, rid=req_id, token=raw_token, _external=True)
+    except RuntimeError:
+        return f"/agent/approval/{decision}?rid={req_id}&token={raw_token}"
 
 
 def evaluate_threat_rules(log_doc):
@@ -1303,16 +1328,20 @@ def login():
         ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
         rl_key = f"login:{uname or ip}"
         emp = db["employees"].find_one({"email": uname.lower()}) or db["employees"].find_one({"username": uname})
-        if _is_rate_limited(rl_key):
-            rem = _rate_limit_remaining_text(rl_key)
-            record_cloud_log(
-                "UNAUTHORIZED_ACCESS", "DENIED",
-                employee_id=emp["employee_id"] if emp else (uname or "UNKNOWN"),
-                employee_name=emp["name"] if emp else (uname or "Unknown"),
-                resource="/login", failure_reason="Exceeded 3 failed login attempts",
-                details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
-            )
-            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", msg=msg, mode="employee")
+        if emp:
+            locked, lock_rem, _ = _is_account_locked(emp["employee_id"])
+            if locked:
+                record_cloud_log(
+                    "UNAUTHORIZED_ACCESS", "DENIED",
+                    employee_id=emp["employee_id"], employee_name=emp["name"],
+                    resource="/login", failure_reason="Account temporarily locked",
+                    details=f"Locked account login attempt for '{uname}' - DENIED (unlock in {lock_rem})", ip_address=ip,
+                )
+                return render_template(
+                    "login.html",
+                    error=f"Account temporarily locked due to suspicious activity. Try again in {lock_rem} or contact your administrator.",
+                    msg=msg, mode="employee",
+                )
         if emp and check_password_hash(emp["password_hash"], pwd):
             if emp.get("is_verified") is False:
                 record_cloud_log(
@@ -1336,14 +1365,36 @@ def login():
                 )
                 error = "Your employee account is deactivated. Contact the administrator."
             else:
+                sec_state = _get_sec_state(emp)
+                if sec_state.get("stepup_required") or int(sec_state.get("failed_count", 0)) >= Config.STEPUP_FAIL_THRESHOLD or _is_rate_limited(rl_key):
+                    try:
+                        cid = _initiate_stepup_challenge(emp, ip)
+                        return redirect(url_for("stepup_pending", cid=cid))
+                    except Exception as exc:
+                        return render_template("login.html", error=f"Security verification required, but email delivery failed: {exc}", msg=msg, mode="employee")
                 _clear_fail_attempts(rl_key)
+                _record_sec_login_attempt(emp, ip, "SUCCESS")
                 sid, _, _ = _record_employee_login(emp, ip)
                 token = create_jwt(emp["username"], "employee", emp["name"], emp["employee_id"], sid)
                 resp = redirect(url_for("dashboard"))
                 resp.set_cookie("auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
                 return resp
+        if _is_rate_limited(rl_key):
+            rem = _rate_limit_remaining_text(rl_key)
+            if emp:
+                _record_sec_login_attempt(emp, ip, "FAILED")
+            record_cloud_log(
+                "UNAUTHORIZED_ACCESS", "DENIED",
+                employee_id=emp["employee_id"] if emp else (uname or "UNKNOWN"),
+                employee_name=emp["name"] if emp else (uname or "Unknown"),
+                resource="/login", failure_reason="Exceeded 3 failed login attempts",
+                details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
+            )
+            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", msg=msg, mode="employee")
         else:
             _record_fail_attempt(rl_key)
+            if emp:
+                _record_sec_login_attempt(emp, ip, "FAILED")
             record_cloud_log(
                 "FAILED_LOGIN", "FAILED",
                 employee_id=emp["employee_id"] if emp else (uname or "UNKNOWN"),
@@ -1359,6 +1410,446 @@ def login():
                 }])
             error = "Invalid employee username or password"
     return render_template("login.html", error=error, msg=msg, mode="employee")
+
+
+# ------------------------------------------------------------------ Step-Up Authentication & Suspicious Login
+_stepup_lock = threading.Lock()
+
+
+def _hash_token(raw_token):
+    return hashlib.sha256(str(raw_token).encode("utf-8")).hexdigest()
+
+
+def _mask_email(email):
+    if not email or "@" not in email:
+        return "your registered email"
+    local, dom = email.split("@", 1)
+    return f"{local[:2]}***@{dom}"
+
+
+def _get_sec_state(emp):
+    emp_id = emp["employee_id"]
+    st = db["login_security_states"].find_one({"employee_id": emp_id})
+    if not st:
+        st = {
+            "employee_id": emp_id,
+            "email": emp.get("email", ""),
+            "username": emp.get("username", ""),
+            "failed_count": 0,
+            "stepup_required": False,
+            "pending_verification_status": "NONE",
+            "locked_until": None,
+            "lock_reason": "",
+            "login_history": [],
+            "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        db["login_security_states"].insert_one(st)
+    return st
+
+
+def _is_account_locked(emp_id):
+    st = db["login_security_states"].find_one({"employee_id": emp_id})
+    if not st or not st.get("locked_until"):
+        return False, "", ""
+    try:
+        until_dt = datetime.fromisoformat(str(st["locked_until"]))
+        if until_dt.tzinfo is None:
+            until_dt = until_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return False, "", ""
+    now_utc = datetime.now(timezone.utc)
+    if now_utc >= until_dt:
+        db["login_security_states"].update_one(
+            {"employee_id": emp_id},
+            {"$set": {"locked_until": None, "lock_reason": "", "pending_verification_status": "NONE"}},
+        )
+        return False, "", ""
+    rem_sec = max(1, int((until_dt - now_utc).total_seconds()))
+    mins, secs = divmod(rem_sec, 60)
+    return True, (f"{mins}m {secs}s" if mins else f"{secs}s"), st.get("lock_reason", "")
+
+
+def _record_sec_login_attempt(emp, ip, outcome):
+    emp_id = emp["employee_id"]
+    st = _get_sec_state(emp)
+    hist = list(st.get("login_history") or [])
+    hist.append({"time": now_dt().strftime("%Y-%m-%d %H:%M:%S"), "ip": ip, "outcome": outcome})
+    hist = hist[-15:]
+    if outcome == "SUCCESS":
+        changes = {
+            "failed_count": 0,
+            "stepup_required": False,
+            "pending_verification_status": "VERIFIED",
+            "locked_until": None,
+            "lock_reason": "",
+            "login_history": hist,
+            "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+    else:
+        fc = int(st.get("failed_count", 0)) + 1
+        changes = {
+            "failed_count": fc,
+            "stepup_required": fc >= Config.STEPUP_FAIL_THRESHOLD,
+            "login_history": hist,
+            "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+    db["login_security_states"].update_one({"employee_id": emp_id}, {"$set": changes})
+
+
+def _record_security_incident(emp_id, emp_name, incident_type, severity, details, ip_address):
+    doc = {
+        "incident_id": f"INC-{uuid.uuid4().hex[:10].upper()}",
+        "employee_id": emp_id,
+        "employee_name": emp_name,
+        "incident_type": incident_type,
+        "severity": severity,
+        "details": details,
+        "ip_address": ip_address,
+        "detected_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    db["security_incidents"].insert_one(doc)
+    return doc
+
+
+def _lock_employee_account(emp, ip, reason, status_label="DENIED_BY_USER", alert_title="Suspicious Login Blocked"):
+    emp_id = emp["employee_id"]
+    until = (datetime.now(timezone.utc) + timedelta(minutes=Config.STEPUP_LOCK_MINUTES)).isoformat()
+    db["login_security_states"].update_one(
+        {"employee_id": emp_id},
+        {"$set": {
+            "locked_until": until,
+            "lock_reason": reason,
+            "pending_verification_status": status_label,
+            "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        }},
+    )
+    det = now_dt().strftime("%Y-%m-%d %H:%M:%S")
+    _record_security_incident(emp_id, emp["name"], alert_title, "CRITICAL", reason, ip)
+    _create_or_update_threat_alert(emp_id, emp["name"], alert_title, reason, "CRITICAL", ip, det)
+    record_cloud_log(
+        "UNAUTHORIZED_ACCESS", "DENIED",
+        employee_id=emp_id, employee_name=emp["name"],
+        resource="/auth/stepup", failure_reason=reason,
+        details=f"{alert_title}: {reason} - BLOCKED", ip_address=ip,
+    )
+    try:
+        if emp.get("email"):
+            send_security_lock_email(emp["email"], emp.get("name", ""), Config.STEPUP_LOCK_MINUTES, ip, reason)
+    except Exception:
+        pass
+
+
+def _initiate_stepup_challenge(emp, ip):
+    emp_id = emp["employee_id"]
+    cid = secrets.token_urlsafe(24)
+    yes_raw = secrets.token_urlsafe(32)
+    no_raw = secrets.token_urlsafe(32)
+    now_utc = datetime.now(timezone.utc)
+    exp_dt = now_utc + timedelta(minutes=Config.STEPUP_TOKEN_EXPIRY_MIN)
+
+    db["stepup_challenges"].delete_many({"employee_id": emp_id, "status": "AWAITING_EMAIL_CONFIRM"})
+    db["stepup_challenges"].insert_one({
+        "challenge_id": cid,
+        "employee_id": emp_id,
+        "email": emp.get("email", "").strip().lower(),
+        "ip_address": ip,
+        "yes_token_hash": _hash_token(yes_raw),
+        "no_token_hash": _hash_token(no_raw),
+        "token_used": False,
+        "status": "AWAITING_EMAIL_CONFIRM",
+        "otp_hash": None,
+        "otp_attempts": 0,
+        "otp_max_attempts": Config.STEPUP_OTP_MAX_ATTEMPTS,
+        "otp_used": False,
+        "otp_expires_at_iso": None,
+        "expires_at": exp_dt,
+        "expires_at_iso": exp_dt.isoformat(),
+        "created_at": now_utc.isoformat(),
+    })
+    db["login_security_states"].update_one(
+        {"employee_id": emp_id},
+        {"$set": {"pending_verification_status": "AWAITING_EMAIL_CONFIRM", "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
+    )
+    yes_url = url_for("stepup_confirm", cid=cid, token=yes_raw, _external=True)
+    no_url = url_for("stepup_deny", cid=cid, token=no_raw, _external=True)
+    send_security_confirmation_email(emp.get("email", ""), yes_url, no_url, emp.get("name", ""), ip)
+
+    det = now_dt().strftime("%Y-%m-%d %H:%M:%S")
+    _record_security_incident(
+        emp_id, emp["name"], "Suspicious Login Step-Up Triggered", "HIGH",
+        f"Correct password entered after {Config.STEPUP_FAIL_THRESHOLD}+ failed attempts from IP {ip}. Email confirmation sent.",
+        ip,
+    )
+    _create_or_update_threat_alert(
+        emp_id, emp["name"], "Suspicious Login Step-Up Triggered",
+        f"{emp['name']} ({emp_id}) entered valid password after multiple failed logins from IP {ip}; awaiting email confirmation.",
+        "HIGH", ip, det,
+    )
+    record_cloud_log(
+        "UNAUTHORIZED_ACCESS", "DENIED",
+        employee_id=emp_id, employee_name=emp["name"],
+        resource="/auth/stepup", failure_reason="Step-up email verification required",
+        details=f"Suspicious login after failed attempts for '{emp['username']}' — confirmation email sent",
+        ip_address=ip,
+    )
+    return cid
+
+
+@app.route("/auth/stepup/pending")
+def stepup_pending():
+    cid = request.args.get("cid", "").strip()
+    ch = db["stepup_challenges"].find_one({"challenge_id": cid}) if cid else None
+    masked = _mask_email(ch.get("email", "")) if ch else "your registered email"
+    return render_template("stepup_pending.html", cid=cid, masked_email=masked)
+
+
+@app.route("/api/auth/stepup/status")
+def api_stepup_status():
+    cid = request.args.get("cid", "").strip()
+    ch = db["stepup_challenges"].find_one({"challenge_id": cid}) if cid else None
+    if not ch:
+        return jsonify(error="Challenge not found"), 404
+    return jsonify(status=ch.get("status", "UNKNOWN"))
+
+
+@app.route("/auth/stepup/confirm")
+def stepup_confirm():
+    cid = request.args.get("cid", "").strip()
+    token = request.args.get("token", "").strip()
+    with _stepup_lock:
+        ch = db["stepup_challenges"].find_one({"challenge_id": cid})
+        if not ch or not token or not hmac.compare_digest(_hash_token(token), ch.get("yes_token_hash", "")):
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Invalid Confirmation Link",
+                                   subtitle="Verification token is invalid.", error="Access Blocked \u2013 Invalid or tampered confirmation link.")
+        if ch.get("token_used"):
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Link Already Used",
+                                   subtitle="Single-use token already consumed.", error="Access Blocked \u2013 This confirmation link has already been used.")
+        now_utc = datetime.now(timezone.utc)
+        exp_dt = datetime.fromisoformat(str(ch["expires_at_iso"]))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now_utc > exp_dt:
+            db["stepup_challenges"].update_one({"challenge_id": cid}, {"$set": {"token_used": True, "status": "EXPIRED"}})
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Link Expired",
+                                   subtitle="Confirmation window expired.", error="Access Blocked \u2013 Confirmation link expired. Please sign in again.")
+
+        emp = db["employees"].find_one({"employee_id": ch["employee_id"]})
+        if not emp:
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Account Not Found", error="Access Blocked.")
+
+        otp = generate_otp()
+        otp_exp = (now_utc + timedelta(minutes=Config.OTP_EXPIRY_MINUTES)).isoformat()
+        db["stepup_challenges"].update_one(
+            {"challenge_id": cid},
+            {"$set": {
+                "token_used": True,
+                "status": "AWAITING_OTP",
+                "otp_hash": generate_password_hash(otp),
+                "otp_attempts": 0,
+                "otp_used": False,
+                "otp_expires_at_iso": otp_exp,
+            }},
+        )
+        db["login_security_states"].update_one(
+            {"employee_id": emp["employee_id"]},
+            {"$set": {"pending_verification_status": "AWAITING_OTP", "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
+        )
+    try:
+        send_otp_email(emp["email"], otp, emp.get("name", ""))
+    except Exception as exc:
+        return render_template("stepup_otp.html", cid=cid, blocked=True, title="Email Error", error=f"Failed to send OTP email: {exc}")
+    return redirect(url_for("stepup_otp_page", cid=cid))
+
+
+@app.route("/auth/stepup/deny")
+def stepup_deny():
+    cid = request.args.get("cid", "").strip()
+    token = request.args.get("token", "").strip()
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
+    with _stepup_lock:
+        ch = db["stepup_challenges"].find_one({"challenge_id": cid})
+        if not ch or not token or not hmac.compare_digest(_hash_token(token), ch.get("no_token_hash", "")):
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Invalid Security Link",
+                                   error="Invalid or tampered security action link.")
+        if ch.get("token_used"):
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Link Already Used",
+                                   error="This security action link has already been used.")
+        now_utc = datetime.now(timezone.utc)
+        exp_dt = datetime.fromisoformat(str(ch["expires_at_iso"]))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now_utc > exp_dt:
+            return render_template("stepup_otp.html", cid=cid, blocked=True, title="Link Expired",
+                                   error="This confirmation link has expired.")
+
+        db["stepup_challenges"].update_one(
+            {"challenge_id": cid},
+            {"$set": {"token_used": True, "status": "DENIED_NO", "otp_hash": None, "otp_used": True}},
+        )
+        emp = db["employees"].find_one({"employee_id": ch["employee_id"]})
+        if emp:
+            _lock_employee_account(
+                emp, ch.get("ip_address") or ip,
+                f"User clicked 'NO, NOT ME' on security alert for login from IP {ch.get('ip_address') or ip}",
+                status_label="DENIED_BY_USER",
+                alert_title="Suspicious Login Denied by User",
+            )
+    return render_template(
+        "stepup_otp.html", cid=cid, blocked=True,
+        title="Login Blocked & Account Locked",
+        subtitle="Thank you for reporting this suspicious login.",
+        error=f"Access Blocked \u2013 The pending login was denied and your account is temporarily locked for {Config.STEPUP_LOCK_MINUTES} minutes.",
+    )
+
+
+@app.route("/auth/stepup/otp")
+def stepup_otp_page():
+    cid = request.args.get("cid", "").strip()
+    ch = db["stepup_challenges"].find_one({"challenge_id": cid})
+    if not ch or ch.get("status") != "AWAITING_OTP":
+        return render_template("stepup_otp.html", cid=cid, blocked=True, title="Verification Unavailable",
+                               error="Access Blocked \u2013 Identity Verification Failed.")
+    csrf_tok = secrets.token_urlsafe(24)
+    resp = Response(render_template(
+        "stepup_otp.html", cid=cid, csrf_token=csrf_tok, blocked=False,
+        msg=f"Identity confirmation received. Enter the 6-digit OTP sent to {_mask_email(ch.get('email', ''))}.",
+    ))
+    resp.set_cookie("cg_stepup_csrf", csrf_tok, httponly=True, samesite="Lax", max_age=600)
+    return resp
+
+
+@app.route("/auth/stepup/verify-otp", methods=["POST"])
+def stepup_verify_otp():
+    cid = request.form.get("cid", "").strip()
+    otp = request.form.get("otp", "").strip()
+    csrf_form = request.form.get("csrf_token", "").strip()
+    csrf_cookie = request.cookies.get("cg_stepup_csrf", "").strip()
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
+
+    if not csrf_form or not csrf_cookie or not hmac.compare_digest(csrf_form, csrf_cookie):
+        return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Invalid CSRF security token."), 403
+
+    rl_key = f"stepup_otp:{cid or ip}"
+    if _is_rate_limited(rl_key):
+        return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed."), 429
+
+    with _stepup_lock:
+        ch = db["stepup_challenges"].find_one({"challenge_id": cid})
+        if not ch or ch.get("status") != "AWAITING_OTP" or ch.get("otp_used"):
+            return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed."), 403
+
+        emp = db["employees"].find_one({"employee_id": ch["employee_id"]})
+        if not emp:
+            return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed."), 403
+
+        locked, _, _ = _is_account_locked(emp["employee_id"])
+        if locked:
+            return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed."), 423
+
+        now_utc = datetime.now(timezone.utc)
+        exp_dt = datetime.fromisoformat(str(ch["otp_expires_at_iso"]))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now_utc > exp_dt:
+            db["stepup_challenges"].update_one({"challenge_id": cid}, {"$set": {"status": "EXPIRED", "otp_used": True}})
+            db["login_security_states"].update_one(
+                {"employee_id": emp["employee_id"]},
+                {"$set": {"pending_verification_status": "BLOCKED_OTP_FAILED"}},
+            )
+            return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed. (OTP expired)"), 400
+
+        attempts = int(ch.get("otp_attempts", 0))
+        max_att = int(ch.get("otp_max_attempts", Config.STEPUP_OTP_MAX_ATTEMPTS))
+        if not re.fullmatch(r"\d{6}", otp) or not check_password_hash(ch.get("otp_hash", ""), otp):
+            _record_fail_attempt(rl_key)
+            attempts += 1
+            db["stepup_challenges"].update_one({"challenge_id": cid}, {"$set": {"otp_attempts": attempts}})
+            if attempts >= max_att:
+                db["stepup_challenges"].update_one({"challenge_id": cid}, {"$set": {"status": "BLOCKED", "otp_used": True}})
+                _lock_employee_account(
+                    emp, ip,
+                    f"Exceeded {max_att} wrong step-up OTP attempts from IP {ip}",
+                    status_label="BLOCKED_OTP_FAILED",
+                    alert_title="Step-Up OTP Verification Failed",
+                )
+                return render_template("stepup_otp.html", cid=cid, blocked=True, error="Access Blocked \u2013 Identity Verification Failed."), 403
+            rem = max_att - attempts
+            return render_template("stepup_otp.html", cid=cid, csrf_token=csrf_cookie, blocked=False,
+                                   error=f"Incorrect OTP. {rem} attempt(s) remaining before account lock."), 400
+
+        # Step-Up OTP Verified! Mark single-use OTP consumed, reset counters, and issue JWT.
+        db["stepup_challenges"].update_one({"challenge_id": cid}, {"$set": {"status": "COMPLETED", "otp_used": True}})
+        _clear_fail_attempts(rl_key)
+        _clear_fail_attempts(f"login:{emp.get('email', '')}")
+        _clear_fail_attempts(f"login:{emp.get('username', '')}")
+        _record_sec_login_attempt(emp, ip, "SUCCESS")
+        sid, _, _ = _record_employee_login(emp, ip)
+        token = create_jwt(emp["username"], "employee", emp["name"], emp["employee_id"], sid)
+        resp = redirect(url_for("dashboard"))
+        resp.set_cookie("auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
+        resp.delete_cookie("cg_stepup_csrf")
+        return resp
+
+
+@app.route("/api/security/stepup-overview")
+@login_required("admin")
+def api_security_stepup_overview():
+    states = [{k: v for k, v in s.items() if k != "_id"} for s in db["login_security_states"].find()]
+    incidents = [{k: v for k, v in i.items() if k != "_id"} for i in db["security_incidents"].find(sort=("created_at", -1), limit=30)]
+    now_utc = datetime.now(timezone.utc)
+    locked_cnt = 0
+    for s in states:
+        lu = s.get("locked_until")
+        is_l = False
+        if lu:
+            try:
+                dt = datetime.fromisoformat(str(lu))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                is_l = dt > now_utc
+            except Exception:
+                pass
+        s["is_locked"] = is_l
+        if is_l:
+            locked_cnt += 1
+    return jsonify(
+        states=sorted(states, key=lambda x: (-int(x.get("is_locked", False)), -int(x.get("failed_count", 0)))),
+        incidents=incidents,
+        summary={
+            "total_tracked": len(states),
+            "stepup_pending": sum(1 for s in states if s.get("pending_verification_status") in ("AWAITING_EMAIL_CONFIRM", "AWAITING_OTP")),
+            "locked_accounts": locked_cnt,
+            "total_incidents": len(incidents),
+        },
+    )
+
+
+@app.route("/api/security/unlock/<employee_id>", methods=["POST"])
+@login_required("admin")
+def api_security_unlock(employee_id):
+    emp = db["employees"].find_one({"employee_id": employee_id})
+    if not emp:
+        return jsonify(error="employee not found"), 404
+    db["login_security_states"].update_one(
+        {"employee_id": employee_id},
+        {"$set": {
+            "failed_count": 0,
+            "stepup_required": False,
+            "pending_verification_status": "UNLOCKED_BY_ADMIN",
+            "locked_until": None,
+            "lock_reason": "",
+            "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+        }},
+    )
+    _clear_fail_attempts(f"login:{emp.get('username', '')}")
+    _clear_fail_attempts(f"login:{emp.get('email', '')}")
+    record_cloud_log(
+        "CLOUD_ACTIVITY", "SUCCESS",
+        employee_id=employee_id, employee_name=emp["name"],
+        resource="/api/security/unlock", details=f"Admin unlocked account '{employee_id}' and reset step-up lock",
+    )
+    return jsonify(ok=True)
 
 
 def _create_and_send_otp(email, name=""):
@@ -1425,17 +1916,30 @@ def _verify_otp_code(email, otp_code):
         return False, f"Invalid OTP. {rem} attempt(s) remaining.", 400
 
     db["email_otps"].delete_many({"email": email})
-    db["employees"].update_one(
-        {"email": email},
-        {"$set": {"is_verified": True, "is_active": True, "verified_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
-    )
-    emp = db["employees"].find_one({"email": email})
-    if emp:
-        record_cloud_log(
-            "CLOUD_ACTIVITY", "SUCCESS",
-            employee_id=emp["employee_id"], employee_name=emp["name"],
-            resource="/verify-otp", details=f"Account email '{email}' verified via OTP - SUCCESS",
+    if rec.get("role") == "admin" or (not db["employees"].find_one({"email": email}) and db["admins"].find_one({"email": email})):
+        db["admins"].update_one(
+            {"email": email},
+            {"$set": {"is_verified": True, "is_active": True, "verified_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
         )
+        adm = db["admins"].find_one({"email": email})
+        if adm:
+            record_cloud_log(
+                "CLOUD_ACTIVITY", "SUCCESS",
+                employee_id=adm.get("username", email), employee_name=adm.get("name", "Admin"),
+                resource="/verify-otp", details=f"Admin email '{email}' verified via OTP - SUCCESS",
+            )
+    else:
+        db["employees"].update_one(
+            {"email": email},
+            {"$set": {"is_verified": True, "is_active": True, "verified_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
+        )
+        emp = db["employees"].find_one({"email": email})
+        if emp:
+            record_cloud_log(
+                "CLOUD_ACTIVITY", "SUCCESS",
+                employee_id=emp["employee_id"], employee_name=emp["name"],
+                resource="/verify-otp", details=f"Account email '{email}' verified via OTP - SUCCESS",
+            )
     return True, "Email verified successfully! You can now sign in.", 200
 
 
@@ -1444,14 +1948,18 @@ def register():
     error = None
     form_name = ""
     form_email = ""
+    form_role = "employee"
     if request.method == "POST":
         emp_id = request.form.get("employee_id", "").strip()
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip().lower()
         username = request.form.get("username", "").strip()
+        role = request.form.get("role", "employee").strip().lower()
+        if role not in ("employee", "admin"):
+            role = "employee"
         password = request.form.get("password", "")
         confirm = request.form.get("confirm_password", password)
-        form_name, form_email = name, email
+        form_name, form_email, form_role = name, email, role
 
         if not all([name, email, password]):
             error = "Name, email, and password are required."
@@ -1461,6 +1969,36 @@ def register():
             error = "Password must be at least 6 characters."
         elif password != confirm:
             error = "Passwords do not match."
+        elif role == "admin":
+            existing_adm = db["admins"].find_one({"email": email})
+            if existing_adm and existing_adm.get("is_verified", True):
+                error = f"An admin account with email '{email}' already exists. Please sign in."
+            elif username and db["admins"].find_one({"username": username}) and not (existing_adm and existing_adm.get("username") == username):
+                error = f"Admin username '{username}' already exists."
+            else:
+                if existing_adm and existing_adm.get("is_verified") is False:
+                    db["admins"].update_one(
+                        {"email": email},
+                        {"$set": {"name": name, "password_hash": generate_password_hash(password), "is_verified": False, "is_active": False}},
+                    )
+                else:
+                    db["admins"].insert_one({
+                        "username": username or email,
+                        "name": name,
+                        "email": email,
+                        "password_hash": generate_password_hash(password),
+                        "role": "admin",
+                        "is_verified": False,
+                        "is_active": False,
+                        "created_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+                    })
+                try:
+                    _create_and_send_otp(email, name)
+                    db["email_otps"].update_one({"email": email}, {"$set": {"role": "admin"}})
+                except Exception as exc:
+                    error = f"Failed to send verification OTP email: {exc}"
+                else:
+                    return redirect(url_for("verify_otp", email=email, msg="A 6-digit OTP has been sent to your admin email."))
         else:
             existing_email = db["employees"].find_one({"email": email})
             if existing_email and existing_email.get("is_verified", True):
@@ -1507,7 +2045,7 @@ def register():
                     error = f"Failed to send verification OTP email: {exc}"
                 else:
                     return redirect(url_for("verify_otp", email=email, msg="A 6-digit OTP has been sent to your email."))
-    return render_template("register.html", error=error, form_name=form_name, form_email=form_email)
+    return render_template("register.html", error=error, form_name=form_name, form_email=form_email, form_role=form_role)
 
 
 @app.route("/verify-otp", methods=["GET", "POST"])
@@ -1543,10 +2081,10 @@ def api_resend_otp():
     email = str(body.get("email", "")).strip().lower()
     if not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return jsonify(error="Please provide a valid email address."), 400
-    emp = db["employees"].find_one({"email": email})
-    if not emp:
+    acc = db["employees"].find_one({"email": email}) or db["admins"].find_one({"email": email})
+    if not acc:
         return jsonify(error="No account found with this email address."), 404
-    if emp.get("is_verified", True):
+    if acc.get("is_verified", True):
         return jsonify(error="This account is already verified. Please sign in."), 400
 
     rl_key = f"otp_resend:{email}"
@@ -1563,7 +2101,9 @@ def api_resend_otp():
 
     _record_fail_attempt(rl_key)
     try:
-        _create_and_send_otp(email, emp.get("name", ""))
+        _create_and_send_otp(email, acc.get("name", ""))
+        if acc.get("role") == "admin":
+            db["email_otps"].update_one({"email": email}, {"$set": {"role": "admin"}})
     except Exception as exc:
         return jsonify(error=f"Failed to send OTP email: {exc}"), 500
     return jsonify(ok=True, cooldown=Config.OTP_RESEND_COOLDOWN_SEC, message=f"A new 6-digit OTP has been sent to {email}.")
@@ -1576,25 +2116,20 @@ def admin_login():
         uname = request.form.get("username", "").strip()
         pwd = request.form.get("password", "")
         ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
-        rl_key = f"admin_login:{uname or ip}"
-        if _is_rate_limited(rl_key):
-            rem = _rate_limit_remaining_text(rl_key)
-            record_cloud_log(
-                "UNAUTHORIZED_ACCESS", "DENIED",
-                employee_id=uname or "ADMIN", employee_name=uname or "Admin",
-                resource="/admin/login", failure_reason="Exceeded 3 failed admin login attempts",
-                details=f"Exceeded 3 failed admin login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
-            )
-            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", mode="admin")
-        adm = db["admins"].find_one({"username": uname})
+        adm = db["admins"].find_one({"email": uname.lower()}) or db["admins"].find_one({"username": uname})
         if adm and check_password_hash(adm["password_hash"], pwd):
-            _clear_fail_attempts(rl_key)
+            if adm.get("is_verified") is False:
+                return render_template(
+                    "login.html",
+                    error="Your admin email is not verified yet. Please verify your OTP before signing in.",
+                    unverified_email=adm.get("email", ""),
+                    mode="admin",
+                )
             token = create_jwt(adm["username"], "admin", adm.get("name", "Administrator"))
             resp = redirect(url_for("dashboard"))
             resp.set_cookie("auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
             resp.set_cookie("admin_auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
             return resp
-        _record_fail_attempt(rl_key)
         record_cloud_log(
             "FAILED_LOGIN", "FAILED",
             employee_id=uname or "ADMIN", employee_name=uname or "Admin",
@@ -2288,7 +2823,24 @@ def _excel_response(rows, columns, sheet_name, filename, report_name, module_nam
 @app.route("/api/users/download")
 @login_required("admin")
 def api_users_download():
+    q_str = request.args.get("q", "").strip().lower()
+    atype = request.args.get("activity_type", "").strip().upper()
+    st_flt = request.args.get("status", "").strip().upper()
     baselines, _ = compute_behaviour_baselines(persist=False)
+    if q_str:
+        baselines = [
+            b for b in baselines
+            if q_str in b.get("employee_id", "").lower() or q_str in b.get("employee_name", "").lower()
+        ]
+    if st_flt:
+        def _eff_st(b):
+            if atype == "FILE":
+                return (b.get("fileStatus") or "NORMAL").upper()
+            if atype == "LOGIN":
+                return (b.get("status") or "NORMAL").upper()
+            return "UNUSUAL" if (b.get("status") == "UNUSUAL" or b.get("fileStatus") == "UNUSUAL") else "NORMAL"
+        baselines = [b for b in baselines if _eff_st(b) == st_flt]
+
     cols = ["Employee ID", "Employee Name", "Login Status", "Login Time", "Normal Window",
             "File Status", "Files Accessed", "Max Daily Files", "Downloads"]
     rows = [[
@@ -2298,13 +2850,32 @@ def api_users_download():
         b.get("downloadsToday", 0),
     ] for b in baselines]
     return _excel_response(rows, cols, "User Behaviour", "user_behaviour_report.xlsx",
-                           "User Behaviour Report", "User Behaviour", "/api/users/download")
+                           "User Behaviour Report", "User Behaviour", request.full_path.rstrip("?"))
 
 
 @app.route("/api/download/cloud-logs")
 @login_required("admin")
 def api_download_cloud_logs():
+    q_str = request.args.get("q", "").strip().lower()
+    emp_id = request.args.get("employee_id", "").strip()
+    atype = request.args.get("activity_type", "").strip().upper()
+    date_flt = request.args.get("date", "").strip()
+    st_flt = request.args.get("status", "").strip().upper()
+
     logs = db["cloud_activity_logs"].find(sort=("created_at", -1))
+    if emp_id:
+        logs = [x for x in logs if x.get("employee_id") == emp_id]
+    if atype:
+        logs = [x for x in logs if x.get("activity_type") == atype]
+    if date_flt:
+        logs = [x for x in logs if x.get("date") == date_flt]
+    if st_flt:
+        logs = [x for x in logs if x.get("status") == st_flt]
+    if q_str:
+        logs = [
+            x for x in logs
+            if q_str in (x.get("employee_name", "") + " " + x.get("employee_id", "") + " " + x.get("resource", "") + " " + x.get("details", "")).lower()
+        ]
     cols = ["Log ID", "Employee ID", "Employee Name", "Activity Type", "Date", "Time", "IP Address", "Resource", "Status", "Details"]
     rows = [[
         x.get("log_id", ""), x.get("employee_id", ""), x.get("employee_name", ""),
@@ -2312,7 +2883,7 @@ def api_download_cloud_logs():
         x.get("ip_address", ""), x.get("resource", ""), x.get("status", ""), x.get("details", ""),
     ] for x in logs]
     return _excel_response(rows, cols, "Cloud Logs", "cloud_activity_logs.xlsx",
-                           "Cloud Activity Logs Report", "Cloud Log Monitoring", "/api/download/cloud-logs")
+                           "Cloud Activity Logs Report", "Cloud Log Monitoring", request.full_path.rstrip("?"))
 
 
 @app.route("/api/download/misconfig")
@@ -3050,7 +3621,22 @@ def api_realtime_event():
 @app.route("/api/download/alerts")
 @login_required("admin")
 def api_download_alerts():
+    q_str = request.args.get("q", "").strip().lower()
+    sev = request.args.get("severity", "").strip().upper()
+    st_flt = request.args.get("status", "").strip().upper()
+
     alerts = db["threat_alerts"].find(sort=("created_at", -1))
+    if sev:
+        alerts = [a for a in alerts if (a.get("severity") or "").upper() == sev]
+    if st_flt == "ACTIVE_ONLY":
+        alerts = [a for a in alerts if (a.get("status") or "").upper() != "RESOLVED"]
+    elif st_flt:
+        alerts = [a for a in alerts if (a.get("status") or "").upper() == st_flt]
+    if q_str:
+        alerts = [
+            a for a in alerts
+            if q_str in (a.get("employeeName", "") + " " + a.get("userId", "") + " " + a.get("threatType", "") + " " + a.get("ipAddress", "") + " " + a.get("description", "")).lower()
+        ]
     cols = ["Alert ID", "Threat Type", "Employee Name", "Employee ID", "IP Address", "Severity", "Status", "Detected At", "Description"]
     rows = [[
         a.get("alert_id", ""), a.get("threatType", ""), a.get("employeeName", ""),
@@ -3058,7 +3644,7 @@ def api_download_alerts():
         a.get("status", ""), a.get("detectedAt", ""), a.get("description", ""),
     ] for a in alerts]
     return _excel_response(rows, cols, "Threat Alerts", "cloud_guardian_alerts.xlsx",
-                           "Threat Alerts Report", "Threat Alerts", "/api/download/alerts")
+                           "Threat Alerts Report", "Threat Alerts", request.full_path.rstrip("?"))
 
 
 @app.route("/api/download/report")
@@ -3135,6 +3721,114 @@ def _ensure_vercel_ready():
             bootstrap()
     except Exception:
         pass
+
+
+# ------------------------------------------------------------------ Autonomous AI Security Agent APIs
+@app.route("/agent/approval/<decision>")
+def agent_email_decision(decision):
+    if decision not in ("confirm", "reject"):
+        return render_template("stepup_otp.html", cid="", blocked=True, title="Invalid Agent Action", error="Unsupported approval decision."), 400
+    rid = request.args.get("rid", "").strip()
+    token = request.args.get("token", "").strip()
+    claims = decode_jwt(_extract_token(prefer_admin=True))
+    actor = claims["sub"] if (claims and claims.get("role") == "admin") else "email_admin_token"
+    ok, message, code, inc = security_agent.handle_approval_decision(
+        db, rid, decision, raw_token=token, actor=actor, require_token=True,
+    )
+    if not ok:
+        return render_template("stepup_otp.html", cid="", blocked=True, title="Approval Verification Failed", error=message), code
+    return render_template(
+        "stepup_otp.html", cid="", blocked=True,
+        title="Autonomous Remediation Verified & Resolved" if (inc or {}).get("status") == "RESOLVED" else f"Agent Action: {(inc or {}).get('status', decision.upper())}",
+        subtitle=f"Incident {(inc or {}).get('incident_id', '')}",
+        msg=message,
+    ), 200
+
+
+@app.route("/api/agent/dashboard")
+@login_required("admin")
+def api_agent_dashboard():
+    st_flt = request.args.get("status", "").strip().upper()
+    sev_flt = request.args.get("severity", "").strip().upper()
+    q_str = request.args.get("q", "").strip().lower()
+
+    all_inc = [{k: v for k, v in i.items() if k != "_id"} for i in db["security_incidents"].find(sort=("created_at", -1), limit=100)]
+    plans_by_inc = {p["incident_id"]: {k: v for k, v in p.items() if k != "_id"} for p in db["remediation_plans"].find()}
+    reqs_by_inc = {r["incident_id"]: {k: v for k, v in r.items() if k != "_id" and k != "token_hash"} for r in db["approval_requests"].find()}
+    execs_by_inc = {e["incident_id"]: {k: v for k, v in e.items() if k != "_id"} for e in db["remediation_execution_logs"].find()}
+    vers_by_inc = {v["incident_id"]: {k: val for k, val in v.items() if k != "_id"} for v in db["recovery_verification"].find()}
+
+    summary = {
+        "total": len(all_inc),
+        "active": sum(1 for i in all_inc if i.get("status") in ("DETECTED", "ANALYZING", "PENDING_APPROVAL", "APPROVED", "EXECUTING", "VERIFYING")),
+        "pending_approval": sum(1 for i in all_inc if i.get("status") == "PENDING_APPROVAL"),
+        "resolved": sum(1 for i in all_inc if i.get("status") == "RESOLVED"),
+        "failed": sum(1 for i in all_inc if i.get("status") in ("EXECUTION_FAILED", "RECOVERY_FAILED")),
+        "rejected": sum(1 for i in all_inc if i.get("status") == "REJECTED"),
+    }
+
+    filtered = all_inc
+    if st_flt:
+        filtered = [i for i in filtered if (i.get("status") or "").upper() == st_flt]
+    if sev_flt:
+        filtered = [i for i in filtered if (i.get("severity") or "").upper() == sev_flt]
+    if q_str:
+        filtered = [i for i in filtered if q_str in (i.get("incident_id", "") + " " + i.get("affected_target", "") + " " + i.get("incident_type", "") + " " + i.get("details", "")).lower()]
+
+    enriched = []
+    for i in filtered:
+        iid = i["incident_id"]
+        item = dict(i)
+        item["plan"] = plans_by_inc.get(iid)
+        item["approval"] = reqs_by_inc.get(iid)
+        item["execution"] = execs_by_inc.get(iid)
+        item["verification"] = vers_by_inc.get(iid)
+        enriched.append(item)
+
+    audits = [{k: v for k, v in a.items() if k != "_id"} for a in db["security_audit_logs"].find(sort=("created_at", -1), limit=50)]
+    return jsonify(agent_status="ACTIVE", summary=summary, incidents=enriched, audit_logs=audits)
+
+
+@app.route("/api/agent/analyze", methods=["POST"])
+@login_required("admin")
+def api_agent_analyze():
+    body = request.get_json(force=True)
+    inc = security_agent.process_security_event(db, body, url_builder=_agent_url_builder)
+    return jsonify(ok=True, incident={k: v for k, v in inc.items() if k != "_id"})
+
+
+@app.route("/api/agent/approve/<request_id>", methods=["POST"])
+@login_required("admin")
+def api_agent_approve(request_id):
+    ok, msg, code, inc = security_agent.handle_approval_decision(
+        db, request_id, "confirm", actor=g.user["sub"], require_token=False,
+    )
+    return jsonify(ok=ok, message=msg, incident={k: v for k, v in inc.items() if k != "_id"} if inc else None), code
+
+
+@app.route("/api/agent/reject/<request_id>", methods=["POST"])
+@login_required("admin")
+def api_agent_reject(request_id):
+    ok, msg, code, inc = security_agent.handle_approval_decision(
+        db, request_id, "reject", actor=g.user["sub"], require_token=False,
+    )
+    return jsonify(ok=ok, message=msg, incident={k: v for k, v in inc.items() if k != "_id"} if inc else None), code
+
+
+@app.route("/api/agent/incidents/<incident_id>")
+@login_required("admin")
+def api_agent_incident_detail(incident_id):
+    inc = db["security_incidents"].find_one({"incident_id": incident_id})
+    if not inc:
+        return jsonify(error="incident not found"), 404
+    return jsonify(
+        incident={k: v for k, v in inc.items() if k != "_id"},
+        plan=db["remediation_plans"].find_one({"incident_id": incident_id}),
+        approval=db["approval_requests"].find_one({"incident_id": incident_id}),
+        executions=db["remediation_execution_logs"].find({"incident_id": incident_id}),
+        verifications=db["recovery_verification"].find({"incident_id": incident_id}),
+        audit_logs=db["security_audit_logs"].find({"incident_id": incident_id}, sort=("created_at", -1)),
+    )
 
 
 if __name__ == "__main__":

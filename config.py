@@ -52,3 +52,12 @@ class Config:
     OTP_EXPIRY_MINUTES = int(os.environ.get("OTP_EXPIRY_MINUTES", "5"))
     OTP_MAX_ATTEMPTS = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
     OTP_RESEND_COOLDOWN_SEC = int(os.environ.get("OTP_RESEND_COOLDOWN_SEC", "60"))
+    # Step-Up Authentication & Suspicious Login settings
+    STEPUP_FAIL_THRESHOLD = int(os.environ.get("STEPUP_FAIL_THRESHOLD", "3"))
+    STEPUP_TOKEN_EXPIRY_MIN = int(os.environ.get("STEPUP_TOKEN_EXPIRY_MIN", "10"))
+    STEPUP_LOCK_MINUTES = int(os.environ.get("STEPUP_LOCK_MINUTES", "15"))
+    STEPUP_OTP_MAX_ATTEMPTS = int(os.environ.get("STEPUP_OTP_MAX_ATTEMPTS", "3"))
+    # Autonomous AI Security Agent settings
+    ADMIN_ALERT_EMAIL = os.environ.get("ADMIN_ALERT_EMAIL", os.environ.get("SMTP_EMAIL", "")).strip()
+    AGENT_APPROVAL_EXPIRY_MIN = int(os.environ.get("AGENT_APPROVAL_EXPIRY_MIN", "30"))
+    AGENT_AUTO_HEAL_LOW_RISK = os.environ.get("AGENT_AUTO_HEAL_LOW_RISK", "true").lower() in ("true", "1", "yes")

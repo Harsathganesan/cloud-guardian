@@ -42,7 +42,7 @@ select,input{background:var(--panel2);border:1px solid var(--line);color:var(--t
 table{width:100%;border-collapse:collapse}td,th{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.4px}tr:hover td{background:rgba(34,211,238,.04)}
 .hist{display:flex;align-items:flex-end;gap:1px;height:36px;margin-top:8px}.hist i{flex:1;background:var(--accent);opacity:.7;min-height:1px}
 .upload input{display:none}.upload{cursor:pointer;color:var(--accent);border:1px dashed var(--accent);padding:8px 12px;border-radius:6px}
-#toast{position:fixed;bottom:20px;right:20px;background:var(--panel2);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;display:none;max-width:360px}
+#toast{position:fixed;top:66px;right:20px;z-index:9998;background:var(--panel2);border:1px solid var(--accent);padding:11px 16px;border-radius:10px;display:none;max-width:380px;box-shadow:0 12px 28px rgba(0,0,0,.45);font-size:13px;font-weight:600}
 .login-body{display:grid;place-items:center;min-height:100vh}
 .login-card{background:var(--panel);border:1px solid var(--line);padding:28px;border-radius:12px;width:340px;display:flex;flex-direction:column;gap:14px}
 .err{background:#3a1c22;border:1px solid var(--critical);color:#ffb3bb;padding:8px 10px;border-radius:6px}
@@ -51,7 +51,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:9px 10px;border-bottom:1
 .layout{display:flex;min-height:calc(100vh - 63px)}
 .sidebar{width:240px;background:var(--panel);border-right:1px solid var(--line);padding:16px 12px;display:flex;flex-direction:column;gap:4px;flex-shrink:0;position:sticky;top:63px;height:calc(100vh - 63px);align-self:flex-start;overflow:hidden}
 .sidebar .sec{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);margin:12px 8px 4px;font-weight:700}
-.sidebar button{background:none;border:0;border-left:3px solid transparent;color:var(--muted);padding:9px 12px;border-radius:7px;cursor:pointer;font:inherit;text-align:left;width:100%;transition:all .15s ease}
+.sidebar button{background:none;border:0;border-left:3px solid transparent;color:var(--muted);padding:9px 12px;border-radius:7px;cursor:pointer;font:inherit;text-align:left;width:100%;transition:all .15s ease;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nav-badge{background:var(--critical);color:#fff;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;line-height:1.4;min-width:20px;text-align:center}
 .sidebar button:hover{color:var(--text);background:var(--panel2)}
 .sidebar button.active{background:linear-gradient(90deg,rgba(34,211,238,.14),rgba(34,211,238,.03));border-left-color:var(--accent);color:var(--accent);font-weight:600}
 .content{flex:1;padding:20px;max-width:1300px;min-width:0;margin:0}

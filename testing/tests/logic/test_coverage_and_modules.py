@@ -67,7 +67,15 @@ def test_cov_02_log_generator_and_ml_engine_train_score_eval(tmp_path, monkeypat
 @pytest.mark.api
 def test_cov_03_excel_reports_and_reports_management_crud(admin_client):
     """Cover all Excel exports, /api/reports listing, redownload, and DELETE endpoints."""
-    for ep in ("/api/download/alerts", "/api/users/download", "/api/download/cloud-logs", "/api/download/misconfig"):
+    for ep in (
+        "/api/download/alerts",
+        "/api/download/alerts?severity=CRITICAL&status=ACTIVE_ONLY",
+        "/api/users/download",
+        "/api/users/download?activity_type=LOGIN&status=UNUSUAL",
+        "/api/download/cloud-logs",
+        "/api/download/cloud-logs?activity_type=LOGIN&status=SUCCESS",
+        "/api/download/misconfig",
+    ):
         r = admin_client.get(ep)
         assert r.status_code == 200
         assert r.content[:2] == b"PK"

@@ -78,6 +78,12 @@
         <label>Email Address
           <input name="email" type="email" value="{{ form_email or '' }}" placeholder="you@example.com" required>
         </label>
+        <label>Account Role
+          <select name="role" style="width:100%;padding:10px 12px;font-size:13.5px">
+            <option value="employee" {{ 'selected' if form_role != 'admin' else '' }}>User</option>
+            <option value="admin" {{ 'selected' if form_role == 'admin' else '' }}>Admin</option>
+          </select>
+        </label>
         <label>Password (min 6 characters)
           <div class="pwd-wrap">
             <input id="regPwd" name="password" type="password" minlength="6" placeholder="Create a strong password" required>

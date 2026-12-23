@@ -10,6 +10,11 @@ function renderUbaTables() {
   const q = ($('#ubaSearch')?.value || '').trim().toLowerCase();
   const tf = $('#ubaTypeFilter')?.value || 'all';
   const sf = $('#ubaStatusFilter')?.value || '';
+  const dlUq = new URLSearchParams();
+  if (q) dlUq.set('q', q);
+  if (tf && tf !== 'all') dlUq.set('activity_type', tf.toUpperCase());
+  if (sf) dlUq.set('status', sf);
+  if ($('#dlBehaviourBtn')) $('#dlBehaviourBtn').href = '/api/users/download' + (dlUq.toString() ? '?' + dlUq.toString() : '');
   const stBadge = st => st === 'NORMAL' ? 'low' : (st === 'UNUSUAL' ? 'high' : 'medium');
   const stLabel = st => st === 'NORMAL' ? 'Normal' : (st === 'UNUSUAL' ? 'Unusual' : 'Learning Behaviour');
 
@@ -135,6 +140,10 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = async () => {
   b.classList.add('active');
   const sec = $('#tab-' + tab);
   sec.classList.add('active');
+  if (typeof _unreadCounts === 'object' && _unreadCounts[tab]) {
+    _unreadCounts[tab] = 0;
+    if (typeof renderNavBadges === 'function') renderNavBadges();
+  }
 
   if (tab === 'overview') {
     await loaders.overview();
@@ -184,6 +193,9 @@ const loaders = {
     if ($('#clType').value) q.set('activity_type', $('#clType').value);
     if ($('#clDate').value) q.set('date', $('#clDate').value);
     if ($('#clStatus').value) q.set('status', $('#clStatus').value);
+    const dlQ = new URLSearchParams(q);
+    dlQ.delete('page'); dlQ.delete('per_page');
+    if ($('#dlCloudLogsBtn')) $('#dlCloudLogsBtn').href = '/api/download/cloud-logs' + (dlQ.toString() ? '?' + dlQ.toString() : '');
     const d = await api('/api/cloud-logs?' + q);
     if ($('#clEmployee').options.length === 1 && d.employees) {
       d.employees.forEach(e => $('#clEmployee').add(new Option(`${e.name} (${e.employee_id})`, e.employee_id)));
@@ -236,6 +248,31 @@ const loaders = {
         </td>
       </tr>`).join('') || '<tr><td colspan="7" class="empty">No matching employees.</td></tr>'}
     </table>`;
+    try {
+      const su = await api('/api/security/stepup-overview');
+      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
+        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
+        ${su.states.map(st => `<tr>
+          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
+          <td>${esc(st.failed_count || 0)}</td>
+          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
+          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
+          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
+
+      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
+        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
+        ${su.incidents.map(inc => `<tr>
+          <td><b>${esc(inc.incident_type)}</b></td>
+          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
+          <td>${esc(inc.ip_address || '—')}</td>
+          <td class="small">${esc(inc.details)}</td>
+          <td class="small">${esc(fmt12(inc.detected_at))}</td>
+          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
+    } catch (_) {}
   },
   async overview() {
     const seq = (window._ovSeq = (window._ovSeq || 0) + 1);
@@ -343,12 +380,40 @@ const loaders = {
         </td>
       </tr>`).join('') || '<tr><td colspan="7" class="empty">No risk assessments match the filter.</td></tr>'}
     </table>`;
+    try {
+      const su = await api('/api/security/stepup-overview');
+      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
+        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
+        ${su.states.map(st => `<tr>
+          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
+          <td>${esc(st.failed_count || 0)}</td>
+          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
+          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
+          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
+
+      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
+        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
+        ${su.incidents.map(inc => `<tr>
+          <td><b>${esc(inc.incident_type)}</b></td>
+          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
+          <td>${esc(inc.ip_address || '—')}</td>
+          <td class="small">${esc(inc.details)}</td>
+          <td class="small">${esc(fmt12(inc.detected_at))}</td>
+          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
+    } catch (_) {}
   },
   async alerts() {
     const q = new URLSearchParams();
     if ($('#taSearch').value.trim()) q.set('q', $('#taSearch').value.trim());
     if ($('#taSeverity').value) q.set('severity', $('#taSeverity').value);
     if ($('#taStatus').value) q.set('status', $('#taStatus').value);
+    const dlAq = new URLSearchParams(q);
+    if (!$('#taStatus').value) dlAq.set('status', 'ACTIVE_ONLY');
+    if ($('#dlAlertsBtn')) $('#dlAlertsBtn').href = '/api/download/alerts' + (dlAq.toString() ? '?' + dlAq.toString() : '');
     const d = await api('/api/threat-alerts?' + q);
     const s = d.summary;
     $('#taSummary').innerHTML = [
@@ -382,6 +447,31 @@ const loaders = {
         </td>
       </tr>`).join('') || '<tr><td colspan="6" class="empty">No threat alerts found.</td></tr>'}
     </table>`;
+    try {
+      const su = await api('/api/security/stepup-overview');
+      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
+        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
+        ${su.states.map(st => `<tr>
+          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
+          <td>${esc(st.failed_count || 0)}</td>
+          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
+          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
+          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
+
+      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
+        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
+        ${su.incidents.map(inc => `<tr>
+          <td><b>${esc(inc.incident_type)}</b></td>
+          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
+          <td>${esc(inc.ip_address || '—')}</td>
+          <td class="small">${esc(inc.details)}</td>
+          <td class="small">${esc(fmt12(inc.detected_at))}</td>
+          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
+    } catch (_) {}
   },
   async users() {
     try {
@@ -423,6 +513,31 @@ const loaders = {
         </tr>`;
       }).join('') || '<tr><td colspan="6" class="empty">No misconfiguration findings.</td></tr>'}
     </table>`;
+    try {
+      const su = await api('/api/security/stepup-overview');
+      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
+        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
+        ${su.states.map(st => `<tr>
+          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
+          <td>${esc(st.failed_count || 0)}</td>
+          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
+          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
+          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
+
+      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
+        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
+        ${su.incidents.map(inc => `<tr>
+          <td><b>${esc(inc.incident_type)}</b></td>
+          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
+          <td>${esc(inc.ip_address || '—')}</td>
+          <td class="small">${esc(inc.details)}</td>
+          <td class="small">${esc(fmt12(inc.detected_at))}</td>
+          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
+    } catch (_) {}
   },
   async reports() {
     const d = await api('/api/reports');
@@ -452,6 +567,84 @@ const loaders = {
         </td>
       </tr>`).join('') || '<tr><td colspan="8" class="empty">No reports generated yet.</td></tr>'}
     </table>`;
+    try {
+      const su = await api('/api/security/stepup-overview');
+      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
+        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
+        ${su.states.map(st => `<tr>
+          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
+          <td>${esc(st.failed_count || 0)}</td>
+          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
+          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
+          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
+
+      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
+        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
+        ${su.incidents.map(inc => `<tr>
+          <td><b>${esc(inc.incident_type)}</b></td>
+          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
+          <td>${esc(inc.ip_address || '—')}</td>
+          <td class="small">${esc(inc.details)}</td>
+          <td class="small">${esc(fmt12(inc.detected_at))}</td>
+          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
+        </tr>`).join('')}
+      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
+    } catch (_) {}
+  },
+  async agent() {
+    const q = new URLSearchParams();
+    if ($('#agSearch')?.value.trim()) q.set('q', $('#agSearch').value.trim());
+    if ($('#agStatus')?.value) q.set('status', $('#agStatus').value);
+    if ($('#agSeverity')?.value) q.set('severity', $('#agSeverity').value);
+    const d = await api('/api/agent/dashboard?' + q);
+    const s = d.summary || {};
+    if ($('#agentOpBadge')) $('#agentOpBadge').textContent = `AGENT: ${d.agent_status || 'ACTIVE'}`;
+    $('#agentSummary').innerHTML = [
+      ['Total Incidents', s.total || 0, 'var(--text)'],
+      ['Active', s.active || 0, 'var(--high)'],
+      ['Pending Approval', s.pending_approval || 0, 'var(--critical)'],
+      ['Resolved', s.resolved || 0, 'var(--low)'],
+      ['Failed / Rejected', (s.failed || 0) + (s.rejected || 0), 'var(--medium)'],
+    ].map(([l, v, c]) => `<div class="card"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div></div>`).join('');
+
+    const sevCls = v => (v || 'medium').toLowerCase();
+    const rows = d.incidents || [];
+    $('#agentIncidentsTable').innerHTML = rows.length ? `<table>
+      <tr><th>Incident</th><th>Target</th><th>Risk</th><th>Proposed Remediation</th><th>Status</th><th>Verification</th><th>Actions</th></tr>
+      ${rows.map(inc => {
+        const plan = inc.plan || {};
+        const req = inc.approval || {};
+        const ver = inc.verification || {};
+        const pending = inc.status === 'PENDING_APPROVAL' && req.request_id && !req.used;
+        return `<tr style="cursor:pointer" onclick="viewAgentIncident('${esc(inc.incident_id)}')">
+          <td><b>${esc(inc.incident_id)}</b><div class="small muted">${esc(inc.incident_type)}</div></td>
+          <td>${esc(inc.affected_target)}</td>
+          <td><span class="sev ${sevCls(inc.severity)}">${esc(inc.risk_score)} (${esc(inc.severity)})</span></td>
+          <td class="small">${esc(plan.action_title || inc.action_type)}</td>
+          <td><span class="pill">${esc(inc.status)}</span></td>
+          <td class="small">${ver.verified === true ? '<span class="sev low">VERIFIED</span>' : (ver.verified === false ? '<span class="sev critical">FAILED</span>' : '—')}</td>
+          <td style="white-space:nowrap">
+            ${pending ? `<button class="btn small ok" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','approve')">Approve</button>
+              <button class="btn small bad" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','reject')">Reject</button>` : '<span class="muted small">Completed</span>'}
+          </td>
+        </tr>`;
+      }).join('')}
+    </table>` : '<div class="muted" style="padding:12px">No incidents analyzed by the AI Security Agent yet.</div>';
+
+    const audits = d.audit_logs || [];
+    $('#agentAuditTable').innerHTML = audits.length ? `<table>
+      <tr><th>Time</th><th>Incident</th><th>Actor</th><th>Event</th><th>Status</th><th>Details</th></tr>
+      ${audits.slice(0, 25).map(a => `<tr>
+        <td class="small">${esc(a.timestamp)}</td>
+        <td class="small"><b>${esc(a.incident_id)}</b></td>
+        <td class="small">${esc(a.actor)}</td>
+        <td class="small">${esc(a.event)}</td>
+        <td><span class="pill">${esc(a.status)}</span></td>
+        <td class="small">${esc(a.details)}</td>
+      </tr>`).join('')}
+    </table>` : '<div class="muted small">No audit entries yet.</div>';
   },
 };
 
@@ -556,14 +749,19 @@ $('#empSearch').oninput = $('#empFilter').onchange = () => loaders.employees();
 $('#ubaSearch').oninput = $('#ubaTypeFilter').onchange = $('#ubaStatusFilter').onchange = () => renderUbaTables();
 $('#clSearch').oninput = $('#clEmployee').onchange = $('#clType').onchange = $('#clDate').onchange = $('#clStatus').onchange = () => loaders.cloud_logs(1);
 
-// ---------------------------------------------------------------- Live Activity & Centered Alert Polling (cross-device / Vercel)
+// ---------------------------------------------------------------- Live Activity, Unread Module Badges & Centered Alert Polling
 const _seenAlertIds = new Set();
+const _seenLogIds = new Set();
 let _alertsPrimed = false;
-let _lastLatestLogId = null;
+let _logsPrimed = false;
+const _unreadCounts = { cloud_logs: 0, alerts: 0, users: 0, risk: 0, agent: 0 };
 const _POPUP_ALERT_TYPES = new Set([
   'Multiple Failed Logins',
   'Multiple Failed File Access',
   'Unauthorized Access',
+  'Suspicious Login Step-Up Triggered',
+  'Suspicious Login Denied by User',
+  'Step-Up OTP Verification Failed',
   'Login Outside 9:00 AM – 5:00 PM',
   'Activity Time Anomaly',
   'Daily File Limit Exceeded',
@@ -571,6 +769,48 @@ const _POPUP_ALERT_TYPES = new Set([
   'Download Anomaly',
   'Login Anomaly',
 ]);
+
+async function agentDecision(reqId, action) {
+  try {
+    const res = await post(`/api/agent/${action}/${encodeURIComponent(reqId)}`, {});
+    toast(res.message || `Agent ${action} completed`);
+    loaders.agent();
+  } catch (err) {
+    toast(err.message || `Failed to ${action}`);
+  }
+}
+
+async function viewAgentIncident(incId) {
+  $('#ubaModalTitle').textContent = `Incident ${incId}`;
+  $('#ubaModalBody').innerHTML = '<div class="muted">Loading incident lifecycle...</div>';
+  $('#ubaModal').style.display = 'grid';
+  try {
+    const d = await api(`/api/agent/incidents/${encodeURIComponent(incId)}`);
+    const inc = d.incident || {};
+    const plan = d.plan || {};
+    const ver = (d.verifications || [])[0] || {};
+    $('#ubaModalBody').innerHTML = `
+      <div style="display:grid;gap:8px;font-size:13.5px">
+        <div><b>Target:</b> ${esc(inc.affected_target)} · <b>Status:</b> <span class="pill">${esc(inc.status)}</span></div>
+        <div><b>Risk:</b> ${esc(inc.risk_score)}/100 (${esc(inc.severity)})</div>
+        <div><b>AI Analysis:</b> ${esc(plan.ai_analysis || '—')}</div>
+        <div><b>Root Cause:</b> ${esc(plan.root_cause || '—')}</div>
+        <div><b>Proposed Remediation:</b> ${esc(plan.action_title || '—')}</div>
+        <div><b>Expected Impact:</b> ${esc(plan.expected_impact || '—')}</div>
+        <div><b>Recovery Verification:</b> ${esc(ver.details || 'Pending')}</div>
+      </div>`;
+  } catch (e) {
+    $('#ubaModalBody').innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+if ($('#agSearch')) $('#agSearch').oninput = $('#agStatus').onchange = $('#agSeverity').onchange = () => loaders.agent();
+
+async function unlockEmployee(empId) {
+  await post(`/api/security/unlock/${encodeURIComponent(empId)}`, {});
+  toast(`Unlocked account ${empId}`);
+  loaders.alerts();
+}
 
 function showCenterAlertModal(a) {
   if (!a || !$('#liveAlertModal')) return;
@@ -588,10 +828,31 @@ function showCenterAlertModal(a) {
   }
 }
 
-function _refreshCurrentActiveTab() {
+function _activeTabName() {
   const activePanel = document.querySelector('.tab.active');
-  if (!activePanel) return;
-  const tabName = activePanel.id.replace('tab-', '');
+  return activePanel ? activePanel.id.replace('tab-', '') : 'overview';
+}
+
+function renderNavBadges() {
+  Object.entries(_unreadCounts).forEach(([tab, count]) => {
+    const btn = document.querySelector(`#tabs button[data-tab="${tab}"]`);
+    if (!btn) return;
+    let badge = btn.querySelector('.nav-badge');
+    if (count > 0 && _activeTabName() !== tab) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'nav-badge';
+        btn.appendChild(badge);
+      }
+      badge.textContent = count > 99 ? '99+' : String(count);
+    } else if (badge) {
+      badge.remove();
+    }
+  });
+}
+
+function _refreshCurrentActiveTab() {
+  const tabName = _activeTabName();
   if (loaders[tabName]) loaders[tabName]();
 }
 
@@ -615,40 +876,56 @@ async function pollLiveActivityAndAlerts() {
   try {
     const [alertsRes, logsRes] = await Promise.all([
       api('/api/threat-alerts?status=ACTIVE'),
-      api('/api/cloud-logs?page=1&per_page=1'),
+      api('/api/cloud-logs?page=1&per_page=10'),
     ]);
     const items = alertsRes.alerts || alertsRes.items || [];
-    const latestLog = (logsRes.items || [])[0];
-    const latestLogId = latestLog ? latestLog.log_id : null;
+    const logItems = logsRes.items || [];
+    const curTab = _activeTabName();
 
     let changed = false;
-    if (_lastLatestLogId !== null && latestLogId && latestLogId !== _lastLatestLogId) {
-      changed = true;
+    if (!_logsPrimed) {
+      logItems.forEach(l => { if (l.log_id) _seenLogIds.add(l.log_id); });
+      _logsPrimed = true;
+    } else {
+      const newLogs = logItems.filter(l => l.log_id && !_seenLogIds.has(l.log_id));
+      newLogs.forEach(l => _seenLogIds.add(l.log_id));
+      if (newLogs.length > 0) {
+        changed = true;
+        if (curTab !== 'cloud_logs') _unreadCounts.cloud_logs += newLogs.length;
+        const newestLogin = newLogs.find(l => l.activity_type === 'LOGIN');
+        const newest = newestLogin || newLogs[0];
+        if (newest.activity_type === 'LOGIN') {
+          toast(`New Login: ${newest.employee_name || newest.employee_id} (${newest.ip_address || 'IP'})`);
+        } else if (curTab !== 'cloud_logs') {
+          toast(`${newest.activity_type}: ${newest.employee_name || newest.employee_id} (${newest.status})`);
+        }
+        if (newLogs.some(l => l.status === 'FAILED' || l.status === 'DENIED') && curTab !== 'users') {
+          _unreadCounts.users += 1;
+        }
+      }
     }
-    if (latestLogId) _lastLatestLogId = latestLogId;
 
     if (!_alertsPrimed) {
       items.forEach(a => { if (a.alert_id) _seenAlertIds.add(_alertSig(a)); });
       _alertsPrimed = true;
     } else {
-      const fresh = items.find(a =>
-        a.alert_id && !_seenAlertIds.has(_alertSig(a)) && _POPUP_ALERT_TYPES.has(a.threatType)
-      );
-      items.forEach(a => {
-        const sig = _alertSig(a);
-        if (a.alert_id && !_seenAlertIds.has(sig)) {
-          changed = true;
-          _seenAlertIds.add(sig);
-        }
-      });
-      if (fresh) showCenterAlertModal(fresh);
+      const newAlerts = items.filter(a => a.alert_id && !_seenAlertIds.has(_alertSig(a)));
+      newAlerts.forEach(a => _seenAlertIds.add(_alertSig(a)));
+      if (newAlerts.length > 0) {
+        changed = true;
+        if (curTab !== 'alerts') _unreadCounts.alerts += newAlerts.length;
+        if (curTab !== 'risk') _unreadCounts.risk += newAlerts.length;
+        const fresh = newAlerts.find(a => _POPUP_ALERT_TYPES.has(a.threatType));
+        if (fresh) showCenterAlertModal(fresh);
+      }
     }
 
+    renderNavBadges();
     if (changed) _refreshCurrentActiveTab();
   } catch (_) {}
 }
 pollLiveActivityAndAlerts();
-setInterval(pollLiveActivityAndAlerts, 5000);
+setInterval(pollLiveActivityAndAlerts, 3000);
 
 // ---------------------------------------------------------------- Socket.IO real-time monitoring (local server only; Vercel uses 5s polling)
 const _isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';

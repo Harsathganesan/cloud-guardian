@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cloud Guardian - Admin Dashboard</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261222g') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261223b') }}">
 <script src="{{ url_for('static', filename='chart.umd.js') }}"></script>
 <script src="{{ url_for('static', filename='socket.io.min.js') }}"></script>
 </head>
@@ -27,6 +27,7 @@
     <button data-tab="users">User Behaviour</button>
     <button data-tab="config">Cloud Configuration</button>
     <button data-tab="risk">Risk Scoring &amp; XAI</button>
+    <button data-tab="agent">AI Security Agent</button>
     <button data-tab="reports">Reports</button>
     <button data-tab="employees">Data Management</button>
     <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px">
@@ -69,7 +70,7 @@
             <option value="DENIED">DENIED</option>
           </select>
         </label>
-        <a class="btn small ok" href="/api/download/cloud-logs" download>Download Cloud Logs (Excel)</a>
+        <a id="dlCloudLogsBtn" class="btn small ok" href="/api/download/cloud-logs" download>Download Cloud Logs (Excel)</a>
       </div>
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -130,13 +131,21 @@
             <option value="RESOLVED">RESOLVED</option>
           </select>
         </label>
-        <a class="btn small ok" href="/api/download/alerts" download>Download Alerts (Excel)</a>
+        <a id="dlAlertsBtn" class="btn small ok" href="/api/download/alerts" download>Download Alerts (Excel)</a>
       </div>
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <h3 style="margin:0">Threat Alerts (50-Event Dataset + Real-Time Rules)</h3>
         </div>
         <div id="alertList"></div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h3 style="margin:0">Suspicious Login &amp; Step-Up Verification Status</h3>
+        </div>
+        <div id="stepupStatesTable"></div>
+        <h4 style="margin:16px 0 8px">Security Incidents &amp; Automatic Blocks</h4>
+        <div id="stepupIncidentsTable"></div>
       </div>
     </section>
 
@@ -182,7 +191,7 @@
             <option value="LEARNING">Learning Behaviour</option>
           </select>
         </label>
-        <a class="btn small ok" href="/api/users/download" download>Download Behaviour (Excel)</a>
+        <a id="dlBehaviourBtn" class="btn small ok" href="/api/users/download" download>Download Behaviour (Excel)</a>
       </div>
       <div class="panel">
         <h3 style="margin:0 0 10px">Employee Behaviour Status &amp; Baselines</h3>
@@ -207,6 +216,42 @@
           <button class="btn small bad" type="button" onclick="clearAllReports()">Clear All</button>
         </div>
         <div id="repTable"></div>
+      </div>
+    </section>
+
+    <!-- Autonomous AI Security Agent -->
+    <section id="tab-agent" class="tab">
+      <div class="cards" id="agentSummary"></div>
+      <div class="toolbar">
+        <label>Search<input id="agSearch" placeholder="Incident ID, target, threat..."></label>
+        <label>Status
+          <select id="agStatus">
+            <option value="">All Statuses</option>
+            <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+            <option value="RESOLVED">RESOLVED</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="RECOVERY_FAILED">RECOVERY_FAILED</option>
+            <option value="EXECUTION_FAILED">EXECUTION_FAILED</option>
+          </select>
+        </label>
+        <label>Severity
+          <select id="agSeverity">
+            <option value="">All</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+          </select>
+        </label>
+        <span class="sev low" id="agentOpBadge">AGENT: ACTIVE</span>
+      </div>
+      <div class="panel">
+        <h3 style="margin:0 0 10px">Autonomous AI Remediation Plans &amp; Approvals</h3>
+        <div id="agentIncidentsTable"></div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3 style="margin:0 0 10px">Security Audit History</h3>
+        <div id="agentAuditTable"></div>
       </div>
     </section>
   </main>
@@ -312,6 +357,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="{{ url_for('static', filename='app.js', v='20261222l') }}"></script>
+<script src="{{ url_for('static', filename='app.js', v='20261223d') }}"></script>
 </body>
 </html>
