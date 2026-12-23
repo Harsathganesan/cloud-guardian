@@ -50,7 +50,7 @@ def live_server():
         "admins", "employees", "employee_login_records", "employee_logout_records",
         "attendance_history", "cloud_activity_logs", "threat_alerts",
         "behaviour_baselines", "behaviour_anomalies", "behaviour_logs",
-        "risk_assessments", "events", "cloud_config", "findings", "rate_limits",
+        "risk_assessments", "events", "cloud_config", "findings", "rate_limits", "email_otps",
     ):
         cg_app.db[col].delete_many({})
     cg_app.bootstrap()

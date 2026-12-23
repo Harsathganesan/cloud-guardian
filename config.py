@@ -44,3 +44,11 @@ class Config:
     # Gemini AI (for interactive Explainable AI chat)
     GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
     GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    # Gmail SMTP & Email OTP settings
+    SMTP_EMAIL = os.environ.get("SMTP_EMAIL", "").strip()
+    SMTP_APP_PASSWORD = os.environ.get("SMTP_APP_PASSWORD", "").strip()
+    SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
+    OTP_EXPIRY_MINUTES = int(os.environ.get("OTP_EXPIRY_MINUTES", "5"))
+    OTP_MAX_ATTEMPTS = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
+    OTP_RESEND_COOLDOWN_SEC = int(os.environ.get("OTP_RESEND_COOLDOWN_SEC", "60"))

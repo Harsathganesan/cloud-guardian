@@ -94,12 +94,18 @@
         <p>Enter your credentials and select your account role.</p>
       </div>
 
-      {% if error %}<div class="err">{{ error }}</div>{% endif %}
+      {% if error %}
+        <div class="err">{{ error }}
+          {% if unverified_email %}
+            <div style="margin-top:6px"><a href="{{ url_for('verify_otp', email=unverified_email) }}" style="color:var(--accent);font-weight:600;text-decoration:underline">Verify your email OTP now &rarr;</a></div>
+          {% endif %}
+        </div>
+      {% endif %}
       {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
 
       <form class="auth-form" id="loginForm" method="post" action="{{ url_for('admin_login') if mode == 'admin' else url_for('login') }}" autocomplete="off">
-        <label>Username
-          <input name="username" placeholder="Enter your username" required autofocus>
+        <label>Email or Username
+          <input name="username" placeholder="Enter your email or username" required autofocus>
         </label>
         <label>Password
           <div class="pwd-wrap">

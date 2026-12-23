@@ -133,8 +133,10 @@ def test_cov_04_xai_chat_pages_and_history_crud(admin_client, app_module):
 
 
 @pytest.mark.api
-def test_cov_05_register_employee_files_and_misc_endpoints(base_url, admin_client, app_module, fresh_employee):
-    """Cover /register, /api/employee/files CRUD, /api/alerts, /api/metrics, /api/events/realtime, /api/users/<id>."""
+def test_cov_05_register_employee_files_and_misc_endpoints(base_url, admin_client, app_module, fresh_employee, monkeypatch):
+    """Cover /register -> /verify-otp, /api/employee/files CRUD, /api/alerts, /api/metrics, /api/events/realtime, /api/users/<id>."""
+    sent = {}
+    monkeypatch.setattr(app_module, "send_otp_email", lambda to, otp, name="": sent.update({"to": to, "otp": otp}))
     with httpx.Client(base_url=base_url, follow_redirects=False, timeout=10.0) as c:
         assert c.get("/register").status_code == 200
         # Mismatched passwords -> 200 with error
@@ -144,16 +146,23 @@ def test_cov_05_register_employee_files_and_misc_endpoints(base_url, admin_clien
         })
         assert r_bad.status_code == 200
 
-        # Valid registration -> 302 redirect to /login
+        # Valid registration -> 302 redirect to /verify-otp
         app_module.db["employees"].delete_many({"employee_id": "EMP-REG-99"})
+        app_module.db["email_otps"].delete_many({"email": "reg@test.local"})
         r_ok = c.post("/register", data={
             "employee_id": "EMP-REG-99", "name": "Reg User", "email": "reg@test.local",
             "username": "reg_user_99", "password": "Password1!", "confirm_password": "Password1!",
         })
         assert r_ok.status_code == 302
+        assert "/verify-otp" in r_ok.headers["location"]
+        assert sent.get("to") == "reg@test.local" and len(sent.get("otp", "")) == 6
 
-        # Log in as newly registered employee and test /api/employee/files CRUD
-        assert c.post("/login", data={"username": "reg_user_99", "password": "Password1!"}).status_code == 302
+        # Verify OTP -> 302 redirect to /login
+        r_v = c.post("/verify-otp", data={"email": "reg@test.local", "otp": sent["otp"]})
+        assert r_v.status_code == 302
+
+        # Log in as newly verified employee and test /api/employee/files CRUD
+        assert c.post("/login", data={"username": "reg@test.local", "password": "Password1!"}).status_code == 302
         r_fpost = c.post("/api/employee/files", json={"file_name": "budget.xlsx", "file_size": 2048, "file_type": "application/xlsx"})
         assert r_fpost.status_code == 200
         fid = r_fpost.json()["files"][0]["file_log_id"]

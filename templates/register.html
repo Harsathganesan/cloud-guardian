@@ -2,23 +2,99 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cloud Guardian - Create Employee Account</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI-Based Autonomous Cloud Security Guardian - Create Account</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261222g') }}">
+<style>
+  .auth-wrap{
+    min-height:100vh;display:grid;place-items:center;padding:24px;
+    background:radial-gradient(circle at 20% 20%,rgba(76,194,255,.12),transparent 42%),
+               radial-gradient(circle at 80% 80%,rgba(88,214,141,.08),transparent 40%),
+               var(--bg);
+  }
+  .auth-shell{
+    width:min(940px,100%);display:grid;grid-template-columns:1.05fr 1fr;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.45);
+  }
+  .auth-hero{
+    padding:44px 36px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:12px;
+    background:linear-gradient(155deg,rgba(76,194,255,.12) 0%,rgba(22,30,46,.94) 55%,rgba(14,20,32,1) 100%);
+    border-right:1px solid var(--line);
+  }
+  .auth-hero h1{margin:2px 0 0;font-size:27px;letter-spacing:-.2px}
+  .auth-hero p{margin:4px 0 6px;color:var(--muted);line-height:1.6;font-size:13.5px;max-width:340px}
+  .auth-form-pane{padding:38px 36px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+  .auth-title h2{margin:0 0 4px;font-size:21px}
+  .auth-title p{margin:0;color:var(--muted);font-size:13px}
+  .auth-form{display:flex;flex-direction:column;gap:12px}
+  .auth-form label{font-size:12.5px;color:var(--muted);font-weight:600;display:flex;flex-direction:column;gap:6px}
+  .auth-form input{width:100%;padding:10px 12px;font-size:13.5px}
+  .pwd-wrap{position:relative;display:flex;align-items:center}
+  .pwd-wrap input{padding-right:64px}
+  .pwd-toggle{
+    position:absolute;right:8px;background:transparent;border:0;color:var(--muted);
+    cursor:pointer;font-size:11.5px;font-weight:600;padding:4px 8px;
+  }
+  .pwd-toggle:hover{color:var(--text)}
+  .auth-submit{width:100%;padding:11px;font-size:14px;font-weight:700;margin-top:4px}
+  .auth-foot{
+    display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
+    padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;
+  }
+  .ok-msg{
+    background:#0f2a1d;border:1px solid rgba(88,214,141,.4);color:var(--low);
+    padding:9px 11px;border-radius:8px;font-size:13px;
+  }
+  @media(max-width:780px){
+    .auth-shell{grid-template-columns:1fr}
+    .auth-hero{display:none}
+    .auth-form-pane{padding:28px 22px}
+  }
+</style>
 </head>
-<body class="login-body">
-  <form class="login-card" method="post" autocomplete="off">
-    <div class="brand"><span class="logo">&#9670;</span> Cloud Guardian</div>
-    <p class="muted">Create your Employee Account</p>
-    {% if error %}<div class="err">{{ error }}</div>{% endif %}
-    <label>Employee ID (unique)<input name="employee_id" placeholder="e.g. EMP-001" required autofocus></label>
-    <label>Full Name<input name="name" placeholder="e.g. John Doe" required></label>
-    <label>Email<input name="email" type="email" placeholder="john@company.com" required></label>
-    <label>Username<input name="username" placeholder="john" required></label>
-    <label>Password (min 6 chars)<input name="password" type="password" minlength="6" required></label>
-    <label>Confirm Password<input name="confirm_password" type="password" minlength="6" required></label>
-    <button class="btn primary" type="submit">Create Employee Account</button>
-    <p class="muted small">Already have an account? <a href="{{ url_for('login') }}" style="color:var(--accent)">Sign in</a></p>
-  </form>
+<body class="auth-wrap">
+  <div class="auth-shell">
+    <div class="auth-hero">
+      <img src="{{ url_for('static', filename='logo.png') }}" alt="Cloud Guardian Logo" style="width:185px;height:auto;margin-bottom:4px;filter:drop-shadow(0 10px 26px rgba(76,194,255,.28))">
+      <h1>Cloud Guardian</h1>
+      <div style="font-size:13.5px;font-weight:600;color:var(--accent)">AI-Based Autonomous Cloud Security Guardian</div>
+      <p>Create your verified Cloud Guardian account with Email OTP authentication.</p>
+    </div>
+
+    <div class="auth-form-pane">
+      <div class="auth-title">
+        <h2>Create Account</h2>
+        <p>We will send a 6-digit verification OTP to your email.</p>
+      </div>
+
+      {% if error %}<div class="err">{{ error }}</div>{% endif %}
+      {% if msg %}<div class="ok-msg">{{ msg }}</div>{% endif %}
+
+      <form class="auth-form" method="post" action="{{ url_for('register') }}" autocomplete="off">
+        <label>Full Name
+          <input name="name" value="{{ form_name or '' }}" placeholder="Enter your full name" required autofocus>
+        </label>
+        <label>Email Address
+          <input name="email" type="email" value="{{ form_email or '' }}" placeholder="you@example.com" required>
+        </label>
+        <label>Password (min 6 characters)
+          <div class="pwd-wrap">
+            <input id="regPwd" name="password" type="password" minlength="6" placeholder="Create a strong password" required>
+            <button type="button" class="pwd-toggle" onclick="const p=document.getElementById('regPwd');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button>
+          </div>
+        </label>
+        <label>Confirm Password
+          <input name="confirm_password" type="password" minlength="6" placeholder="Re-enter your password" required>
+        </label>
+        <button class="btn primary auth-submit" type="submit">Create Account &amp; Send OTP</button>
+      </form>
+
+      <div class="auth-foot">
+        <span class="muted">Already have an account?</span>
+        <a href="{{ url_for('login') }}" style="color:var(--low);font-weight:600;text-decoration:none">Sign in &rarr;</a>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

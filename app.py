@@ -24,6 +24,7 @@ import misconfig
 import risk_engine
 from config import Config
 from db import get_db
+from email_otp import generate_otp, send_otp_email
 from log_generator import generate_logs, sample_cloud_config
 from ml.engine import GuardianEngine, behaviour_profiles
 
@@ -1301,7 +1302,7 @@ def login():
         pwd = request.form.get("password", "")
         ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
         rl_key = f"login:{uname or ip}"
-        emp = db["employees"].find_one({"username": uname})
+        emp = db["employees"].find_one({"email": uname.lower()}) or db["employees"].find_one({"username": uname})
         if _is_rate_limited(rl_key):
             rem = _rate_limit_remaining_text(rl_key)
             record_cloud_log(
@@ -1313,6 +1314,19 @@ def login():
             )
             return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", msg=msg, mode="employee")
         if emp and check_password_hash(emp["password_hash"], pwd):
+            if emp.get("is_verified") is False:
+                record_cloud_log(
+                    "FAILED_LOGIN", "FAILED",
+                    employee_id=emp["employee_id"], employee_name=emp["name"],
+                    resource="/login", failure_reason="Email not verified",
+                    details=f"Unverified employee '{uname}' login attempt - FAILED", ip_address=ip,
+                )
+                return render_template(
+                    "login.html",
+                    error="Your email is not verified yet. Please verify your OTP before signing in.",
+                    unverified_email=emp.get("email", ""),
+                    msg=msg, mode="employee",
+                )
             if not emp.get("is_active", True):
                 record_cloud_log(
                     "FAILED_LOGIN", "FAILED",
@@ -1347,46 +1361,212 @@ def login():
     return render_template("login.html", error=error, msg=msg, mode="employee")
 
 
+def _create_and_send_otp(email, name=""):
+    """Generate a 6-digit OTP, store its hash with 5-min expiry in MongoDB, and send via Gmail SMTP."""
+    email = email.strip().lower()
+    otp = generate_otp()
+    now_utc = datetime.now(timezone.utc)
+    expires_at = now_utc + timedelta(minutes=Config.OTP_EXPIRY_MINUTES)
+    existing = db["email_otps"].find_one({"email": email})
+    resend_count = int(existing.get("resend_count", 0)) + 1 if existing else 0
+    db["email_otps"].delete_many({"email": email})
+    db["email_otps"].insert_one({
+        "email": email,
+        "otp_hash": generate_password_hash(otp),
+        "attempts": 0,
+        "max_attempts": Config.OTP_MAX_ATTEMPTS,
+        "resend_count": resend_count,
+        "last_sent_at": now_utc.timestamp(),
+        "expires_at": expires_at,
+        "expires_at_iso": expires_at.isoformat(),
+        "created_at": now_utc.isoformat(),
+    })
+    send_otp_email(email, otp, name)
+    return otp
+
+
+def _verify_otp_code(email, otp_code):
+    """Verify a 6-digit OTP against hashed value, expiry, and max attempts. Returns (ok, message, status_code)."""
+    email = (email or "").strip().lower()
+    otp_code = str(otp_code or "").strip()
+    if not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return False, "Please enter a valid email address.", 400
+    if not re.fullmatch(r"\d{6}", otp_code):
+        return False, "Please enter a valid 6-digit OTP.", 400
+
+    rec = db["email_otps"].find_one({"email": email})
+    if not rec:
+        return False, "No active OTP found for this email. Please request a new OTP.", 400
+
+    now_utc = datetime.now(timezone.utc)
+    exp_iso = rec.get("expires_at_iso") or rec.get("expires_at")
+    try:
+        exp_dt = exp_iso if isinstance(exp_iso, datetime) else datetime.fromisoformat(str(exp_iso))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        exp_dt = now_utc - timedelta(seconds=1)
+
+    if now_utc > exp_dt:
+        db["email_otps"].delete_many({"email": email})
+        return False, "OTP has expired (5 minutes limit). Please request a new OTP.", 400
+
+    attempts = int(rec.get("attempts", 0))
+    max_att = int(rec.get("max_attempts", Config.OTP_MAX_ATTEMPTS))
+    if attempts >= max_att:
+        return False, "Maximum OTP verification attempts exceeded. Please request a new OTP.", 429
+
+    if not check_password_hash(rec["otp_hash"], otp_code):
+        new_attempts = attempts + 1
+        db["email_otps"].update_one({"email": email}, {"$set": {"attempts": new_attempts}})
+        rem = max(0, max_att - new_attempts)
+        if rem == 0:
+            return False, "Invalid OTP. Maximum attempts reached — please request a new OTP.", 429
+        return False, f"Invalid OTP. {rem} attempt(s) remaining.", 400
+
+    db["email_otps"].delete_many({"email": email})
+    db["employees"].update_one(
+        {"email": email},
+        {"$set": {"is_verified": True, "is_active": True, "verified_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
+    )
+    emp = db["employees"].find_one({"email": email})
+    if emp:
+        record_cloud_log(
+            "CLOUD_ACTIVITY", "SUCCESS",
+            employee_id=emp["employee_id"], employee_name=emp["name"],
+            resource="/verify-otp", details=f"Account email '{email}' verified via OTP - SUCCESS",
+        )
+    return True, "Email verified successfully! You can now sign in.", 200
+
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     error = None
+    form_name = ""
+    form_email = ""
     if request.method == "POST":
         emp_id = request.form.get("employee_id", "").strip()
         name = request.form.get("name", "").strip()
-        email = request.form.get("email", "").strip()
+        email = request.form.get("email", "").strip().lower()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        confirm = request.form.get("confirm_password", "")
-        if not all([emp_id, name, email, username, password]):
-            error = "All fields are required"
+        confirm = request.form.get("confirm_password", password)
+        form_name, form_email = name, email
+
+        if not all([name, email, password]):
+            error = "Name, email, and password are required."
+        elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            error = "Please enter a valid email address."
         elif len(password) < 6:
-            error = "Password must be at least 6 characters"
+            error = "Password must be at least 6 characters."
         elif password != confirm:
-            error = "Passwords do not match"
-        elif db["employees"].find_one({"employee_id": emp_id}):
-            error = f"Employee ID '{emp_id}' already exists"
-        elif db["employees"].find_one({"username": username}):
-            error = f"Username '{username}' already exists"
+            error = "Passwords do not match."
         else:
-            db["employees"].insert_one({
-                "employee_id": emp_id,
-                "name": name,
-                "email": email,
-                "username": username,
-                "password_hash": generate_password_hash(password),
-                "role": "employee",
-                "is_active": True,
-                "online_status": "OFFLINE",
-                "active_session_id": None,
-                "session_expires_at": None,
-                "last_login_date": None,
-                "last_login_time": None,
-                "last_logout_date": None,
-                "last_logout_time": None,
-                "created_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
-            })
-            return redirect(url_for("login", msg="Employee account created! Please sign in."))
-    return render_template("register.html", error=error)
+            existing_email = db["employees"].find_one({"email": email})
+            if existing_email and existing_email.get("is_verified", True):
+                error = f"An account with email '{email}' already exists. Please sign in."
+            elif emp_id and db["employees"].find_one({"employee_id": emp_id}) and not (existing_email and existing_email.get("employee_id") == emp_id):
+                error = f"Employee ID '{emp_id}' already exists."
+            elif username and db["employees"].find_one({"username": username}) and not (existing_email and existing_email.get("username") == username):
+                error = f"Username '{username}' already exists."
+            else:
+                if existing_email and existing_email.get("is_verified") is False:
+                    db["employees"].update_one(
+                        {"email": email},
+                        {"$set": {
+                            "name": name,
+                            "password_hash": generate_password_hash(password),
+                            "is_verified": False,
+                            "is_active": False,
+                        }},
+                    )
+                else:
+                    gen_emp_id = emp_id or f"EMP-{uuid.uuid4().hex[:6].upper()}"
+                    gen_username = username or email
+                    db["employees"].insert_one({
+                        "employee_id": gen_emp_id,
+                        "name": name,
+                        "email": email,
+                        "username": gen_username,
+                        "password_hash": generate_password_hash(password),
+                        "role": "employee",
+                        "is_verified": False,
+                        "is_active": False,
+                        "online_status": "OFFLINE",
+                        "active_session_id": None,
+                        "session_expires_at": None,
+                        "last_login_date": None,
+                        "last_login_time": None,
+                        "last_logout_date": None,
+                        "last_logout_time": None,
+                        "created_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+                    })
+                try:
+                    _create_and_send_otp(email, name)
+                except Exception as exc:
+                    error = f"Failed to send verification OTP email: {exc}"
+                else:
+                    return redirect(url_for("verify_otp", email=email, msg="A 6-digit OTP has been sent to your email."))
+    return render_template("register.html", error=error, form_name=form_name, form_email=form_email)
+
+
+@app.route("/verify-otp", methods=["GET", "POST"])
+def verify_otp():
+    email = (request.values.get("email") or "").strip().lower()
+    msg = request.args.get("msg")
+    error = None
+    if request.method == "POST":
+        otp = request.form.get("otp", "")
+        ok, message, _ = _verify_otp_code(email, otp)
+        if ok:
+            return redirect(url_for("login", msg=message))
+        error = message
+    cooldown = 0
+    if email:
+        rec = db["email_otps"].find_one({"email": email})
+        if rec and rec.get("last_sent_at"):
+            elapsed = datetime.now(timezone.utc).timestamp() - float(rec["last_sent_at"])
+            cooldown = max(0, int(Config.OTP_RESEND_COOLDOWN_SEC - elapsed))
+    return render_template("verify_otp.html", email=email, error=error, msg=msg, cooldown=cooldown)
+
+
+@app.route("/api/auth/verify-otp", methods=["POST"])
+def api_verify_otp():
+    body = request.get_json(force=True)
+    ok, message, code = _verify_otp_code(body.get("email", ""), body.get("otp", ""))
+    return jsonify(ok=ok, message=message, error=None if ok else message), code
+
+
+@app.route("/api/auth/resend-otp", methods=["POST"])
+def api_resend_otp():
+    body = request.get_json(force=True)
+    email = str(body.get("email", "")).strip().lower()
+    if not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return jsonify(error="Please provide a valid email address."), 400
+    emp = db["employees"].find_one({"email": email})
+    if not emp:
+        return jsonify(error="No account found with this email address."), 404
+    if emp.get("is_verified", True):
+        return jsonify(error="This account is already verified. Please sign in."), 400
+
+    rl_key = f"otp_resend:{email}"
+    if _is_rate_limited(rl_key):
+        rem = _rate_limit_remaining_text(rl_key)
+        return jsonify(error=f"Too many OTP resend requests. Try again in {rem}.", retry_after=60), 429
+
+    rec = db["email_otps"].find_one({"email": email})
+    if rec and rec.get("last_sent_at"):
+        elapsed = datetime.now(timezone.utc).timestamp() - float(rec["last_sent_at"])
+        if elapsed < Config.OTP_RESEND_COOLDOWN_SEC:
+            wait = int(Config.OTP_RESEND_COOLDOWN_SEC - elapsed) + 1
+            return jsonify(error=f"Please wait {wait}s before requesting another OTP.", retry_after=wait), 429
+
+    _record_fail_attempt(rl_key)
+    try:
+        _create_and_send_otp(email, emp.get("name", ""))
+    except Exception as exc:
+        return jsonify(error=f"Failed to send OTP email: {exc}"), 500
+    return jsonify(ok=True, cooldown=Config.OTP_RESEND_COOLDOWN_SEC, message=f"A new 6-digit OTP has been sent to {email}.")
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
@@ -1441,7 +1621,7 @@ def api_auth_login():
             return resp
         return jsonify(error="Invalid administrator credentials"), 401
     rl_key = f"login:{ip}:{uname}"
-    emp = db["employees"].find_one({"username": uname})
+    emp = db["employees"].find_one({"email": uname.lower()}) or db["employees"].find_one({"username": uname})
     if _is_rate_limited(rl_key):
         record_cloud_log(
             "UNAUTHORIZED_ACCESS", "DENIED",
@@ -1461,6 +1641,8 @@ def api_auth_login():
             details=f"Employee entered incorrect login password for '{uname}' - FAILED", ip_address=ip,
         )
         return jsonify(error="Invalid employee credentials"), 401
+    if emp.get("is_verified") is False:
+        return jsonify(error="Email not verified. Please verify your OTP first."), 403
     if not emp.get("is_active", True):
         record_cloud_log(
             "FAILED_LOGIN", "FAILED",
