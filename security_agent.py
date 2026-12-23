@@ -217,6 +217,18 @@ def process_security_event(db, event_data, url_builder=None):
     return db["security_incidents"].find_one({"incident_id": inc_id})
 
 
+def _find_target_employee(db, target_id):
+    if not target_id:
+        return None
+    t = str(target_id).strip()
+    return (
+        db["employees"].find_one({"employee_id": t})
+        or db["employees"].find_one({"username": t})
+        or db["employees"].find_one({"email": t.lower()})
+        or next((e for e in db["employees"].find() if e.get("username", "").lower() == t.lower() or e.get("name", "").lower() == t.lower()), None)
+    )
+
+
 def _execute_remediation_action(db, inc, plan):
     """Execute only the approved remediation action idempotently against the target."""
     action = plan["action_type"]
@@ -224,43 +236,46 @@ def _execute_remediation_action(db, inc, plan):
     now = _now_utc()
 
     if action == "temp_lock_account":
-        emp = db["employees"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
         if not emp:
             return False, f"Target employee '{target_id}' not found"
+        eid = emp["employee_id"]
         until = (now + timedelta(minutes=Config.STEPUP_LOCK_MINUTES)).isoformat()
-        st = db["login_security_states"].find_one({"employee_id": target_id})
+        st = db["login_security_states"].find_one({"employee_id": eid})
         if st:
             db["login_security_states"].update_one(
-                {"employee_id": target_id},
+                {"employee_id": eid},
                 {"$set": {"locked_until": until, "lock_reason": "Autonomous AI Agent self-healing lock", "pending_verification_status": "LOCKED_BY_AGENT"}},
             )
         else:
             db["login_security_states"].insert_one({
-                "employee_id": target_id, "email": emp.get("email", ""), "username": emp.get("username", ""),
+                "employee_id": eid, "email": emp.get("email", ""), "username": emp.get("username", ""),
                 "failed_count": 3, "stepup_required": True, "pending_verification_status": "LOCKED_BY_AGENT",
                 "locked_until": until, "lock_reason": "Autonomous AI Agent self-healing lock", "login_history": [],
             })
-        return True, f"Account {target_id} temporarily locked until {until}"
+        return True, f"Account {eid} temporarily locked until {until}"
 
     if action == "restrict_account":
-        emp = db["employees"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
         if not emp:
             return False, f"Target employee '{target_id}' not found"
+        eid = emp["employee_id"]
         db["employees"].update_one(
-            {"employee_id": target_id},
+            {"employee_id": eid},
             {"$set": {"is_active": False, "online_status": "OFFLINE", "active_session_id": None}},
         )
-        return True, f"Account {target_id} restricted and active sessions terminated"
+        return True, f"Account {eid} restricted and active sessions terminated"
 
     if action == "revoke_session_access":
-        emp = db["employees"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
         if not emp:
             return False, f"Target employee '{target_id}' not found"
+        eid = emp["employee_id"]
         db["employees"].update_one(
-            {"employee_id": target_id},
+            {"employee_id": eid},
             {"$set": {"online_status": "OFFLINE", "active_session_id": None}},
         )
-        return True, f"Active sessions revoked for {target_id}"
+        return True, f"Active sessions revoked for {eid}"
 
     if action in ("fix_public_storage", "fix_iam_least_privilege", "enable_audit_logging"):
         cfg_doc = db["cloud_config"].find_one({"key": "current"}) or db["cloud_config"].find_one()
@@ -304,19 +319,21 @@ def _verify_recovery(db, inc, plan):
     now = _now_utc()
 
     if action == "temp_lock_account":
-        st = db["login_security_states"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
+        eid = emp["employee_id"] if emp else target_id
+        st = db["login_security_states"].find_one({"employee_id": eid})
         if st and st.get("locked_until"):
             return True, "Verified: account lock active in login_security_states"
         return False, "Verification failed: account lock not persisted"
 
     if action == "restrict_account":
-        emp = db["employees"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
         if emp and not emp.get("is_active", True) and emp.get("active_session_id") is None:
             return True, "Verified: account restricted and session cleared"
         return False, "Verification failed: account still active"
 
     if action == "revoke_session_access":
-        emp = db["employees"].find_one({"employee_id": target_id})
+        emp = _find_target_employee(db, target_id)
         if emp and emp.get("active_session_id") is None:
             return True, "Verified: active session revoked"
         return False, "Verification failed: active session still present"
@@ -424,15 +441,13 @@ def execute_and_verify(db, incident_id, actor="admin", url_builder=None):
     _audit(db, incident_id, "ai_agent", "INCIDENT_RESOLVED", "RESOLVED", ver_msg)
 
     # Notify affected registered user if this incident targets an employee with an email
-    emp_id = inc.get("employee_id")
-    if emp_id:
-        emp = db["employees"].find_one({"employee_id": emp_id})
-        if emp and emp.get("email"):
-            try:
-                send_user_resolved_email(emp["email"], emp.get("name", ""))
-                _audit(db, incident_id, "ai_agent", "USER_NOTIFIED", "RESOLVED", f"Notified {emp['email']}")
-            except Exception:
-                pass
+    emp = _find_target_employee(db, inc.get("employee_id") or inc.get("affected_target_id"))
+    if emp and emp.get("email"):
+        try:
+            send_user_resolved_email(emp["email"], emp.get("name", ""))
+            _audit(db, incident_id, "ai_agent", "USER_NOTIFIED", "RESOLVED", f"Notified {emp['email']}")
+        except Exception:
+            pass
 
     return db["security_incidents"].find_one({"incident_id": incident_id})
 
