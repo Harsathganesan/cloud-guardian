@@ -4,6 +4,32 @@ const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const charts = {};
 let lastUbaData = null;
+window._tablePages = window._tablePages || {};
+
+function renderPagedTable(sel, rows, buildHtml, key, perPage = 15) {
+  const el = $(sel);
+  if (!el) return;
+  const list = Array.isArray(rows) ? rows : [];
+  const total = list.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  let page = Math.min(Math.max(1, window._tablePages[key] || 1), totalPages);
+  window._tablePages[key] = page;
+  const slice = list.slice((page - 1) * perPage, page * perPage);
+  const pagerHtml = total > perPage
+    ? `<div class="pager" style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
+        <span class="muted small">Showing page ${page} of ${totalPages} (${total} records)</span>
+        <div style="display:flex;gap:6px">
+          <button class="btn small" data-pg-prev="${esc(key)}" ${page <= 1 ? 'disabled' : ''}>Prev</button>
+          <button class="btn small" data-pg-next="${esc(key)}" ${page >= totalPages ? 'disabled' : ''}>Next</button>
+        </div>
+      </div>`
+    : '';
+  el.innerHTML = buildHtml(slice) + pagerHtml;
+  const prevBtn = el.querySelector(`[data-pg-prev="${key}"]`);
+  const nextBtn = el.querySelector(`[data-pg-next="${key}"]`);
+  if (prevBtn) prevBtn.onclick = () => { window._tablePages[key] = Math.max(1, page - 1); renderPagedTable(sel, list, buildHtml, key, perPage); };
+  if (nextBtn) nextBtn.onclick = () => { window._tablePages[key] = Math.min(totalPages, page + 1); renderPagedTable(sel, list, buildHtml, key, perPage); };
+}
 
 function renderUbaTables() {
   if (!lastUbaData) return;
@@ -42,41 +68,43 @@ function renderUbaTables() {
     ['Learning Behaviour', learnCnt, 'var(--accent)'],
   ].map(([l, v, c]) => `<div class="card"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div></div>`).join('');
 
-  let html = '';
-  if (tf === 'all' || tf === 'login') {
-    html += `<h4 style="margin:6px 0 8px">Login Behaviour (09:00 AM – 05:00 PM)</h4>
-      <table style="margin-bottom:16px">
-        <tr><th>Employee</th><th>Status</th><th>Login Time</th><th>Avg Login Time</th><th>View</th></tr>
-        ${emps.map(p => {
-          const normWin = `${p.normalStartTime || '09:00 AM'} – ${p.normalEndTime || '05:00 PM'}`;
-          return `<tr>
-            <td><b>${esc(p.employee_name)}</b> <span class="muted small">(${esc(p.employee_id)})</span></td>
-            <td><span class="sev ${stBadge(p.status)}">${esc(stLabel(p.status))}</span></td>
-            <td>${esc(p.loginTime || '—')}</td>
-            <td>${esc(normWin)}</td>
-            <td><button class="btn small" onclick="viewUserBehaviour('${esc(p.employee_id)}')">View</button></td>
-          </tr>`;
-        }).join('') || '<tr><td colspan="5" class="empty">No matching employees.</td></tr>'}
-      </table>`;
-  }
-  if (tf === 'all' || tf === 'file') {
-    html += `<h4 style="margin:6px 0 8px">File Access Behaviour (Max 5 Files / Day)</h4>
-      <table>
-        <tr><th>Employee</th><th>File Status</th><th>Files Accessed</th><th>Daily Limit</th><th>Downloads</th><th>View</th></tr>
-        ${emps.map(p => {
-          const fst = p.fileStatus || 'NORMAL';
-          return `<tr>
-            <td><b>${esc(p.employee_name)}</b> <span class="muted small">(${esc(p.employee_id)})</span></td>
-            <td><span class="sev ${stBadge(fst)}">${esc(stLabel(fst))}</span></td>
-            <td>${p.filesToday ?? 0}</td>
-            <td>Max ${p.maxDailyFiles ?? 5} / day</td>
-            <td>${p.downloadsToday ?? 0}</td>
-            <td><button class="btn small" onclick="viewUserBehaviour('${esc(p.employee_id)}')">View</button></td>
-          </tr>`;
-        }).join('') || '<tr><td colspan="6" class="empty">No matching employees.</td></tr>'}
-      </table>`;
-  }
-  $('#userGrid').innerHTML = html;
+  renderPagedTable('#userGrid', emps, pageEmps => {
+    let html = '';
+    if (tf === 'all' || tf === 'login') {
+      html += `<h4 style="margin:6px 0 8px">Login Behaviour (09:00 AM – 05:00 PM)</h4>
+        <table style="margin-bottom:16px">
+          <tr><th>Employee</th><th>Status</th><th>Login Time</th><th>Avg Login Time</th><th>View</th></tr>
+          ${pageEmps.map(p => {
+            const normWin = `${p.normalStartTime || '09:00 AM'} – ${p.normalEndTime || '05:00 PM'}`;
+            return `<tr>
+              <td><b>${esc(p.employee_name)}</b> <span class="muted small">(${esc(p.employee_id)})</span></td>
+              <td><span class="sev ${stBadge(p.status)}">${esc(stLabel(p.status))}</span></td>
+              <td>${esc(p.loginTime || '—')}</td>
+              <td>${esc(normWin)}</td>
+              <td><button class="btn small" onclick="viewUserBehaviour('${esc(p.employee_id)}')">View</button></td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="5" class="empty">No matching employees.</td></tr>'}
+        </table>`;
+    }
+    if (tf === 'all' || tf === 'file') {
+      html += `<h4 style="margin:6px 0 8px">File Access Behaviour (Max 5 Files / Day)</h4>
+        <table>
+          <tr><th>Employee</th><th>File Status</th><th>Files Accessed</th><th>Daily Limit</th><th>Downloads</th><th>View</th></tr>
+          ${pageEmps.map(p => {
+            const fst = p.fileStatus || 'NORMAL';
+            return `<tr>
+              <td><b>${esc(p.employee_name)}</b> <span class="muted small">(${esc(p.employee_id)})</span></td>
+              <td><span class="sev ${stBadge(fst)}">${esc(stLabel(fst))}</span></td>
+              <td>${p.filesToday ?? 0}</td>
+              <td>Max ${p.maxDailyFiles ?? 5} / day</td>
+              <td>${p.downloadsToday ?? 0}</td>
+              <td><button class="btn small" onclick="viewUserBehaviour('${esc(p.employee_id)}')">View</button></td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="6" class="empty">No matching employees.</td></tr>'}
+        </table>`;
+    }
+    return html;
+  }, 'uba');
 }
 function fmt12(v) {
   if (!v || v === '—') return v || '—';
@@ -235,9 +263,9 @@ const loaders = {
   async employees() {
     const q = new URLSearchParams({q: $('#empSearch').value, status: $('#empFilter').value});
     const list = await api('/api/employees?' + q);
-    $('#empTable').innerHTML = `<table>
+    renderPagedTable('#empTable', list, pageRows => `<table>
       <tr><th>ID</th><th>Name</th><th>Email</th><th>Username</th><th>Status</th><th>Account</th><th>Actions</th></tr>
-      ${list.map(e => `<tr>
+      ${pageRows.map(e => `<tr>
         <td>${esc(e.employee_id)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.email)}</td><td>${esc(e.username)}</td>
         <td>${e.online_status === 'ONLINE' ? '<span class="badge-on">ONLINE</span>' : '<span class="badge-off">OFFLINE</span>'}</td>
         <td>${e.is_active ? '<span class="sev low">active</span>' : '<span class="sev critical">inactive</span>'}</td>
@@ -247,7 +275,7 @@ const loaders = {
           <button class="btn small bad" title="Delete" aria-label="Delete" onclick="deleteEmp('${esc(e.employee_id)}')">${TRASH_ICON}</button>
         </td>
       </tr>`).join('') || '<tr><td colspan="7" class="empty">No matching employees.</td></tr>'}
-    </table>`;
+    </table>`, 'employees');
     try {
       const su = await api('/api/security/stepup-overview');
       $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
@@ -373,9 +401,9 @@ const loaders = {
     ].map(([l, v, c]) => `<div class="card"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div></div>`).join('');
 
     const lvCls = v => (v || 'low').toLowerCase();
-    $('#rxTable').innerHTML = `<table>
+    renderPagedTable('#rxTable', d.assessments || [], pageRows => `<table>
       <tr><th>Employee</th><th>Threat Category</th><th>Resource</th><th>Risk Score</th><th>Risk Level</th><th>Assessed At</th><th>Explain</th></tr>
-      ${d.assessments.map(r => `<tr>
+      ${pageRows.map(r => `<tr>
         <td><b>${esc(r.employee_name)}</b> <span class="muted small">(${esc(r.employee_id)})</span></td>
         <td>${esc(r.threat_category)}</td>
         <td class="small">${esc(r.resource)}</td>
@@ -387,7 +415,7 @@ const loaders = {
           <button class="btn small bad" title="Delete" aria-label="Delete" onclick="deleteRiskAssessment('${esc(r.assessment_id)}')">${TRASH_ICON}</button>
         </td>
       </tr>`).join('') || '<tr><td colspan="7" class="empty">No risk assessments match the filter.</td></tr>'}
-    </table>`;
+    </table>`, 'risk');
     try {
       const su = await api('/api/security/stepup-overview');
       $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
@@ -437,9 +465,9 @@ const loaders = {
     const rows = statusFilter ? d.alerts : d.alerts.filter(a => a.status !== 'RESOLVED');
     window._taAlertsById = Object.fromEntries(rows.map(a => [a.alert_id, a]));
     const sevCls = v => (v || 'medium').toLowerCase();
-    $('#alertList').innerHTML = `<table>
+    renderPagedTable('#alertList', rows, pageRows => `<table>
       <tr><th>Threat Type</th><th>Employee</th><th>IP Address</th><th>Detected At</th><th>Risk Level</th><th>Actions</th></tr>
-      ${rows.map(a => `<tr style="cursor:pointer" onclick="viewAlertDetails(window._taAlertsById['${esc(a.alert_id)}'])">
+      ${pageRows.map(a => `<tr style="cursor:pointer" onclick="viewAlertDetails(window._taAlertsById['${esc(a.alert_id)}'])">
         <td><b>${esc(a.threatType)}</b></td>
         <td>${esc(a.employeeName)} <span class="muted small">(${esc(a.userId)})</span></td>
         <td>${esc(a.ipAddress)}</td>
@@ -454,7 +482,7 @@ const loaders = {
           </div>
         </td>
       </tr>`).join('') || '<tr><td colspan="6" class="empty">No threat alerts found.</td></tr>'}
-    </table>`;
+    </table>`, 'alerts');
   },
   async users() {
     try {
@@ -471,7 +499,7 @@ const loaders = {
     $('#postureCards').innerHTML = `<div class="card"><div class="l">Posture score</div><div class="v">${r.posture_score}/100</div></div>
       <div class="card"><div class="l">Open findings</div><div class="v">${open.length}</div></div>
       <div class="card"><div class="l">Fixed</div><div class="v">${r.findings.length - open.length}</div></div>`;
-    $('#findingList').innerHTML = `<table style="table-layout:fixed;width:100%">
+    renderPagedTable('#findingList', r.findings || [], pageRows => `<table style="table-layout:fixed;width:100%">
       <colgroup>
         <col style="width:24%">
         <col style="width:16%">
@@ -481,7 +509,7 @@ const loaders = {
         <col style="width:13%">
       </colgroup>
       <tr><th>Finding</th><th>Resource</th><th>Events</th><th>Recommendation</th><th>Risk</th><th>Actions</th></tr>
-      ${r.findings.map(f => {
+      ${pageRows.map(f => {
         let act = '';
         if (f.status !== 'open') act = '<span class="pill">fixed</span>';
         else if (f.auto_fixable) act = `<button class="btn small ok" onclick="fixFinding('${esc(f.finding_id)}')">Apply Fix</button>`;
@@ -495,7 +523,7 @@ const loaders = {
           <td>${act}</td>
         </tr>`;
       }).join('') || '<tr><td colspan="6" class="empty">No misconfiguration findings.</td></tr>'}
-    </table>`;
+    </table>`, 'config');
     try {
       const su = await api('/api/security/stepup-overview');
       $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
@@ -532,9 +560,9 @@ const loaders = {
       ['Cloud Log Reports', s.logs_count, 'var(--low)'],
       ['Cloud Config Reports', s.config_count ?? 0, 'var(--medium)'],
     ].map(([l, v, c]) => `<div class="card"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div></div>`).join('');
-    $('#repTable').innerHTML = `<table>
+    renderPagedTable('#repTable', d.reports || [], pageRows => `<table>
       <tr><th>Report Name</th><th>Module</th><th>File Name</th><th>Format</th><th>Rows</th><th>Generated By</th><th>Date &amp; Time</th><th>Actions</th></tr>
-      ${(d.reports || []).map(r => `<tr>
+      ${pageRows.map(r => `<tr>
         <td><b>${esc(r.report_name)}</b></td>
         <td><span class="pill">${esc(r.module)}</span></td>
         <td class="small">${esc(r.file_name)}</td>
@@ -549,7 +577,7 @@ const loaders = {
           </div>
         </td>
       </tr>`).join('') || '<tr><td colspan="8" class="empty">No reports generated yet.</td></tr>'}
-    </table>`;
+    </table>`, 'reports');
     try {
       const su = await api('/api/security/stepup-overview');
       $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
@@ -594,9 +622,12 @@ const loaders = {
 
     const sevCls = v => (v || 'medium').toLowerCase();
     const rows = d.incidents || [];
-    $('#agentIncidentsTable').innerHTML = rows.length ? `<table>
+    if (!rows.length) {
+      $('#agentIncidentsTable').innerHTML = '<div class="muted" style="padding:12px">No incidents analyzed by the AI Security Agent yet.</div>';
+    } else {
+      renderPagedTable('#agentIncidentsTable', rows, pageRows => `<table>
       <tr><th>Incident</th><th>Target</th><th>Risk</th><th>Proposed Remediation</th><th>Status</th><th>Verification</th><th>Actions</th></tr>
-      ${rows.map(inc => {
+      ${pageRows.map(inc => {
         const plan = inc.plan || {};
         const req = inc.approval || {};
         const ver = inc.verification || {};
@@ -633,7 +664,8 @@ const loaders = {
           <td style="white-space:nowrap">${actionCell}</td>
         </tr>`;
       }).join('')}
-    </table>` : '<div class="muted" style="padding:12px">No incidents analyzed by the AI Security Agent yet.</div>';
+    </table>`, 'agent');
+    }
   },
 };
 
