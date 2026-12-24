@@ -12,6 +12,7 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from urllib.parse import unquote
 
 # pyrefly: ignore[missing-import]
 import jwt
@@ -2712,12 +2713,32 @@ def api_create_employee():
     return jsonify(ok=True, employee=_safe_emp(doc)), 201
 
 
+def _find_employee_by_param(emp_id):
+    raw = unquote(str(emp_id or "")).strip()
+    if not raw:
+        return None
+    emp = (
+        db["employees"].find_one({"employee_id": raw})
+        or db["employees"].find_one({"employee_id": emp_id})
+        or db["employees"].find_one({"_id": raw})
+        or db["employees"].find_one({"username": raw})
+    )
+    if emp:
+        return emp
+    low = raw.lower()
+    for candidate in db["employees"].find():
+        if str(candidate.get("employee_id", "")).strip().lower() == low or str(candidate.get("username", "")).strip().lower() == low:
+            return candidate
+    return None
+
+
 @app.route("/api/employees/<emp_id>", methods=["PUT"])
 @login_required("admin")
 def api_update_employee(emp_id):
-    emp = db["employees"].find_one({"employee_id": emp_id})
+    emp = _find_employee_by_param(emp_id)
     if not emp:
         return jsonify(error="employee not found"), 404
+    real_id = emp["employee_id"]
     b = request.get_json(force=True)
     updates = {}
     for field in ("name", "email", "username"):
@@ -2731,33 +2752,35 @@ def api_update_employee(emp_id):
             return jsonify(error="password must be at least 6 characters"), 400
         updates["password_hash"] = generate_password_hash(str(b["password"]))
     if updates:
-        db["employees"].update_one({"employee_id": emp_id}, {"$set": updates})
-    return jsonify(ok=True, employee=_safe_emp(db["employees"].find_one({"employee_id": emp_id})))
+        db["employees"].update_one({"employee_id": real_id}, {"$set": updates})
+    return jsonify(ok=True, employee=_safe_emp(db["employees"].find_one({"employee_id": real_id})))
 
 
 @app.route("/api/employees/<emp_id>/status", methods=["PATCH"])
 @login_required("admin")
 def api_toggle_employee(emp_id):
-    emp = db["employees"].find_one({"employee_id": emp_id})
+    emp = _find_employee_by_param(emp_id)
     if not emp:
         return jsonify(error="employee not found"), 404
+    real_id = emp["employee_id"]
     b = request.get_json(force=True)
     active = bool(b.get("is_active"))
-    db["employees"].update_one({"employee_id": emp_id}, {"$set": {"is_active": active}})
+    db["employees"].update_one({"employee_id": real_id}, {"$set": {"is_active": active}})
     if not active and emp.get("online_status") == "ONLINE":
-        _record_employee_logout(emp_id, reason="deactivated")
+        _record_employee_logout(real_id, reason="deactivated")
     return jsonify(ok=True, is_active=active)
 
 
 @app.route("/api/employees/<emp_id>", methods=["DELETE"])
 @login_required("admin")
 def api_delete_employee(emp_id):
-    emp = db["employees"].find_one({"employee_id": emp_id})
+    emp = _find_employee_by_param(emp_id)
     if not emp:
         return jsonify(error="employee not found"), 404
+    real_id = emp["employee_id"]
     if emp.get("online_status") == "ONLINE":
-        _record_employee_logout(emp_id, reason="deleted")
-    db["employees"].delete_many({"employee_id": emp_id})
+        _record_employee_logout(real_id, reason="deleted")
+    db["employees"].delete_many({"employee_id": real_id})
     return jsonify(ok=True)
 
 

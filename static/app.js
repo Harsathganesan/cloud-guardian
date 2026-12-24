@@ -704,7 +704,10 @@ async function deleteEmp(id) {
     await api(`/api/employees/${encodeURIComponent(id)}`, {method: 'DELETE'});
     toast('Employee deleted');
     loaders.employees();
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    toast(err.message);
+    if (String(err.message || '').toLowerCase().includes('not found')) loaders.employees();
+  }
 }
 
 $('#empSearch').oninput = $('#empFilter').onchange = () => loaders.employees();
