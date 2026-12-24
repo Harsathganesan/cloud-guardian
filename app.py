@@ -296,6 +296,7 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
     ):
         try:
             skip_mail = any(k in threat_type.lower() for k in ("outside", "time anomaly", "login anomaly"))
+            skip_pre = ("/api/employee/" in description or "/api/agent/" in description)
             security_agent.process_security_event(db, {
                 "target_id": user_id,
                 "target_name": employee_name,
@@ -306,6 +307,7 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
                 "alert_id": doc["alert_id"],
                 "ip_address": ip_address,
                 "skip_email": skip_mail,
+                "skip_pre_heal": skip_pre,
             }, url_builder=_agent_url_builder)
         except Exception:
             pass
@@ -1030,6 +1032,23 @@ def record_realtime_events(items):
     scored_all = engine.analyze(combined)
     scored_new = [e for e in scored_all if e["event_id"] in new_ids]
     db["events"].insert_many(scored_new)
+    for ev in scored_new:
+        if ev.get("is_alert") and float(ev.get("risk_score", 0)) >= 50 and ev.get("action") != "ConsoleLogin":
+            try:
+                ptype = str(ev.get("predicted_type") or ev.get("attack_type") or "Suspicious Activity").replace("_", " ").title()
+                rscore = float(ev.get("risk_score", 65))
+                sev = "CRITICAL" if rscore >= 75 else "HIGH"
+                security_agent.process_security_event(db, {
+                    "target_id": ev.get("user") or "SYSTEM",
+                    "target_name": ev.get("user") or "SYSTEM",
+                    "event_type": ptype,
+                    "details": f"Real-time {ptype} detected from IP {ev.get('source_ip', '')} on {ev.get('service', 'cloud')}/{ev.get('action', '')}",
+                    "severity": sev,
+                    "risk_score": rscore,
+                    "ip_address": ev.get("source_ip", ""),
+                }, url_builder=_agent_url_builder)
+            except Exception:
+                pass
     return scored_new
 
 

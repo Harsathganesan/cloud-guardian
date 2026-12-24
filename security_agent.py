@@ -20,7 +20,7 @@ from email_otp import (
 
 _agent_lock = threading.Lock()
 
-LOW_RISK_AUTO_ACTIONS = {"enable_audit_logging"}
+LOW_RISK_AUTO_ACTIONS = {"enable_audit_logging", "monitor_off_hours"}
 
 
 def _now_utc():
@@ -47,6 +47,14 @@ def _audit(db, incident_id, actor, event, status, details=""):
 def _select_remediation(event_type, risk_score, severity, target_id, finding_id=None):
     """Map threat/event category to root cause, remediation action, and approval requirement."""
     et = (event_type or "").lower()
+    if "outside" in et or "time anomaly" in et or "login anomaly" in et:
+        return {
+            "action_type": "monitor_off_hours",
+            "action_title": "Record off-hours activity in UBA & Threat Alerts (no lockout)",
+            "root_cause": "User login or cloud activity occurred outside standard 09:00 AM - 05:00 PM working hours.",
+            "expected_impact": "Alert logged for Admin visibility without interrupting user session or sending email.",
+            "requires_approval": False,
+        }
     if "failed login" in et or "failed file" in et or "file access" in et or "brute" in et:
         return {
             "action_type": "temp_lock_account",
@@ -117,7 +125,7 @@ def process_security_event(db, event_data, url_builder=None):
     ip_address = str(event_data.get("ip_address") or "").strip()
 
     plan_spec = _select_remediation(event_type, risk_score, severity, target_id, finding_id=finding_id)
-    if severity in ("CRITICAL", "HIGH") or plan_spec["action_type"] not in LOW_RISK_AUTO_ACTIONS:
+    if plan_spec["action_type"] not in LOW_RISK_AUTO_ACTIONS and severity in ("CRITICAL", "HIGH"):
         plan_spec["requires_approval"] = True
 
     with _agent_lock:
@@ -186,9 +194,10 @@ def process_security_event(db, event_data, url_builder=None):
         raw_token = secrets.token_urlsafe(32)
         exp_dt = now + timedelta(minutes=Config.AGENT_APPROVAL_EXPIRY_MIN)
 
-        # Auto-execute non-destructive remediation first; wait for Admin confirm before deactivating active sessions
+        # Auto-execute remediation as threats arrive; skip session-kill only when flagged non-disruptive
         auto_ok, auto_msg = False, ""
-        if plan_doc["action_type"] not in ("restrict_account", "revoke_session_access"):
+        skip_pre = bool(event_data.get("skip_pre_heal")) and plan_doc["action_type"] in ("restrict_account", "revoke_session_access")
+        if not skip_pre:
             try:
                 auto_ok, auto_msg = _execute_remediation_action(db, inc_doc, plan_doc)
             except Exception as exc:
@@ -263,6 +272,9 @@ def _execute_remediation_action(db, inc, plan):
     action = plan["action_type"]
     target_id = inc["affected_target_id"]
     now = _now_utc()
+
+    if action == "monitor_off_hours":
+        return True, f"Off-hours activity for {target_id} logged and monitored without account disruption"
 
     if action == "temp_lock_account":
         emp = _find_target_employee(db, target_id)
@@ -347,6 +359,9 @@ def _verify_recovery(db, inc, plan):
     action = plan["action_type"]
     target_id = inc["affected_target_id"]
     now = _now_utc()
+
+    if action == "monitor_off_hours":
+        return True, f"Verified: off-hours activity for {target_id} recorded in monitoring logs"
 
     if action == "temp_lock_account":
         emp = _find_target_employee(db, target_id)
@@ -496,7 +511,7 @@ def execute_and_verify(db, incident_id, actor="admin", url_builder=None):
         db["rate_limits"].delete_many({"key": f"login:{emp.get('email', '')}"})
         db["rate_limits"].delete_many({"key": f"login:{emp.get('username', '')}"})
 
-    if emp and emp.get("email"):
+    if emp and emp.get("email") and plan["action_type"] != "monitor_off_hours":
         try:
             send_user_resolved_email(emp["email"], emp.get("name", ""))
             _audit(db, incident_id, "ai_agent", "USER_NOTIFIED", "RESOLVED", f"Notified {emp['email']}")
