@@ -54,6 +54,7 @@
   .auth-form label{font-size:12.5px;color:var(--muted);font-weight:500;gap:6px}
   .auth-form input{padding:11px 12px;border-radius:8px;font-size:14px;width:100%}
   .auth-form input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(76,194,255,.15)}
+  .auth-form input:disabled,.auth-form select:disabled,.auth-submit:disabled,.pwd-toggle:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}
   .pwd-wrap{position:relative;display:flex;align-items:center}
   .pwd-wrap input{padding-right:42px}
   .pwd-toggle{
@@ -105,22 +106,27 @@
 
       <form class="auth-form" id="loginForm" method="post" action="{{ url_for('admin_login') if mode == 'admin' else url_for('login') }}" autocomplete="off">
         <label>Email or Username
-          <input name="username" placeholder="Enter your email or username" required autofocus>
+          <input name="username" placeholder="Enter your email or username" required autofocus {{ 'disabled' if login_frozen else '' }}>
         </label>
         <label>Password
           <div class="pwd-wrap">
-            <input id="loginPwd" name="password" type="password" placeholder="Enter your password" required>
-            <button type="button" class="pwd-toggle" onclick="const p=document.getElementById('loginPwd');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button>
+            <input id="loginPwd" name="password" type="password" placeholder="Enter your password" required {{ 'disabled' if login_frozen else '' }}>
+            <button type="button" class="pwd-toggle" {{ 'disabled' if login_frozen else '' }} onclick="const p=document.getElementById('loginPwd');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button>
           </div>
         </label>
         <label>Role
-          <select id="loginRole" onchange="document.getElementById('loginForm').action = this.value === 'admin' ? '{{ url_for('admin_login') }}' : '{{ url_for('login') }}'">
+          <select id="loginRole" {{ 'disabled' if login_frozen else '' }} onchange="document.getElementById('loginForm').action = this.value === 'admin' ? '{{ url_for('admin_login') }}' : '{{ url_for('login') }}'">
             <option value="user" {{ 'selected' if mode != 'admin' else '' }}>User</option>
             <option value="admin" {{ 'selected' if mode == 'admin' else '' }}>Admin</option>
           </select>
         </label>
-        <button class="btn primary auth-submit" type="submit">Sign In</button>
+        <button class="btn primary auth-submit" type="submit" {{ 'disabled' if login_frozen else '' }}>{{ 'Account Frozen — Waiting for Admin Resolve' if login_frozen else 'Sign In' }}</button>
       </form>
+      {% if login_frozen %}
+      <div style="text-align:center;font-size:12.5px">
+        <a href="{{ url_for('login') }}" style="color:var(--accent);font-weight:600;text-decoration:none">Check if Admin resolved &rarr;</a>
+      </div>
+      {% endif %}
 
       <div class="auth-foot">
         <span class="muted">New user?</span>

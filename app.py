@@ -1330,6 +1330,22 @@ def cleanup_expired_sessions():
 def login():
     error = request.args.get("error")
     msg = request.args.get("msg")
+    if request.method == "GET":
+        frozen_user = request.cookies.get("cg_frozen_user", "").strip()
+        if frozen_user:
+            f_emp = db["employees"].find_one({"email": frozen_user.lower()}) or db["employees"].find_one({"username": frozen_user})
+            if f_emp:
+                f_locked, _, _ = _is_account_locked(f_emp["employee_id"])
+                f_st = db["login_security_states"].find_one({"employee_id": f_emp["employee_id"]}) or {}
+                if f_locked and f_st.get("pending_verification_status") == "FROZEN_3_FAILS":
+                    return render_template(
+                        "login.html",
+                        error="Account frozen and blocked after 3 failed login attempts. Only an administrator can resolve and unlock your account.",
+                        msg=msg, mode="employee", login_frozen=True,
+                    )
+            resp = Response(render_template("login.html", error=error, msg=msg, mode="employee"))
+            resp.delete_cookie("cg_frozen_user")
+            return resp
     if request.method == "POST":
         uname = request.form.get("username", "").strip()
         pwd = request.form.get("password", "")
@@ -1345,11 +1361,13 @@ def login():
                     resource="/login", failure_reason="Account temporarily locked",
                     details=f"Locked account login attempt for '{uname}' - DENIED (unlock in {lock_rem})", ip_address=ip,
                 )
-                return render_template(
+                resp = Response(render_template(
                     "login.html",
-                    error=f"Account temporarily locked due to suspicious activity. Try again in {lock_rem} or contact your administrator.",
-                    msg=msg, mode="employee",
-                )
+                    error=f"Account frozen and locked due to suspicious activity ({lock_rem}). Contact your administrator to resolve.",
+                    msg=msg, mode="employee", login_frozen=True,
+                ))
+                resp.set_cookie("cg_frozen_user", uname, httponly=True, samesite="Lax", max_age=86400)
+                return resp
         if emp and check_password_hash(emp["password_hash"], pwd):
             if emp.get("is_verified") is False:
                 record_cloud_log(
@@ -1391,6 +1409,7 @@ def login():
                 sid, _, _ = _record_employee_login(emp, ip)
                 token = create_jwt(emp["username"], "employee", emp["name"], emp["employee_id"], sid)
                 resp = redirect(url_for("dashboard"))
+                resp.delete_cookie("cg_frozen_user")
                 resp.set_cookie("auth_token", token, httponly=True, samesite="Lax", max_age=Config.JWT_EXPIRY_HOURS * 3600)
                 return resp
         if _is_rate_limited(rl_key):
@@ -1404,7 +1423,9 @@ def login():
                 resource="/login", failure_reason="Exceeded 3 failed login attempts",
                 details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
             )
-            return render_template("login.html", error=f"Account frozen and blocked after 3 failed login attempts. Try again after {rem} or contact admin to resolve.", msg=msg, mode="employee")
+            resp = Response(render_template("login.html", error=f"Account frozen and blocked after 3 failed login attempts. Contact your administrator to resolve.", msg=msg, mode="employee", login_frozen=True))
+            resp.set_cookie("cg_frozen_user", uname, httponly=True, samesite="Lax", max_age=86400)
+            return resp
         else:
             _record_fail_attempt(rl_key)
             if emp:
@@ -1433,7 +1454,9 @@ def login():
                     {"employee_id": emp["employee_id"]},
                     {"$set": {"require_otp_next_login": True}},
                 )
-                return render_template("login.html", error="Account frozen and blocked after 3 failed login attempts. Contact administrator to resolve.", msg=msg, mode="employee")
+                resp = Response(render_template("login.html", error="Account frozen and blocked after 3 failed login attempts. Contact administrator to resolve.", msg=msg, mode="employee", login_frozen=True))
+                resp.set_cookie("cg_frozen_user", uname, httponly=True, samesite="Lax", max_age=86400)
+                return resp
             error = "Invalid employee username or password"
     return render_template("login.html", error=error, msg=msg, mode="employee")
 
@@ -1477,6 +1500,8 @@ def _is_account_locked(emp_id):
     st = db["login_security_states"].find_one({"employee_id": emp_id})
     if not st or not st.get("locked_until"):
         return False, "", ""
+    if st.get("pending_verification_status") == "FROZEN_3_FAILS":
+        return True, "Admin resolve required", st.get("lock_reason", "Account frozen after 3 failed login attempts.")
     try:
         until_dt = datetime.fromisoformat(str(st["locked_until"]))
         if until_dt.tzinfo is None:
