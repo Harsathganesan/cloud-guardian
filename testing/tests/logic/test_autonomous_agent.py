@@ -26,23 +26,24 @@ def test_agent_01_full_workflow_email_approval_heal_verify_and_user_notify(
     monkeypatch.setattr(security_agent, "send_user_resolved_email",
                         lambda to, name="": user_emails.append({"to": to, "name": name}))
 
-    r_an = admin_client.post("/api/agent/analyze", json={
-        "target_id": emp_id,
-        "target_name": fresh_employee["name"],
-        "event_type": "Multiple Failed Logins",
-        "details": "5 failed login attempts detected",
-        "severity": "HIGH",
-        "risk_score": 72,
-        "ip_address": "10.9.8.7",
-    })
-    assert r_an.status_code == 200
-    inc = r_an.json()["incident"]
-    assert inc["status"] == "PENDING_APPROVAL"
-    assert len(admin_emails) == 1
-
-    # Employee cannot approve or access agent dashboard
+    # Employee cannot approve or access agent dashboard (log in before agent auto-locks target)
     with httpx.Client(base_url=base_url, follow_redirects=False, timeout=10.0) as emp_c:
         assert emp_c.post("/login", data={"username": fresh_employee["username"], "password": fresh_employee["password"]}).status_code == 302
+        admin_emails.clear()
+
+        r_an = admin_client.post("/api/agent/analyze", json={
+            "target_id": emp_id,
+            "target_name": fresh_employee["name"],
+            "event_type": "Multiple Failed Logins",
+            "details": "5 failed login attempts detected",
+            "severity": "HIGH",
+            "risk_score": 72,
+            "ip_address": "10.9.8.7",
+        })
+        assert r_an.status_code == 200
+        inc = r_an.json()["incident"]
+        assert inc["status"] == "PENDING_APPROVAL"
+        assert len(admin_emails) == 1
         assert emp_c.get("/api/agent/dashboard").status_code == 403
         assert emp_c.post(f"/api/agent/approve/{inc['approval_request_id']}").status_code == 403
 
@@ -74,7 +75,7 @@ def test_agent_01_full_workflow_email_approval_heal_verify_and_user_notify(
     assert r_det.status_code == 200
     det = r_det.json()
     assert det["incident"]["status"] == "RESOLVED"
-    assert len(det["executions"]) == 1 and det["executions"][0]["success"] is True
+    assert len(det["executions"]) >= 1 and any(e["success"] is True for e in det["executions"])
     assert len(det["verifications"]) == 1 and det["verifications"][0]["verified"] is True
     assert len(user_emails) == 1 and user_emails[0]["to"] == "qa@cloudguardian.test"
 
@@ -102,7 +103,7 @@ def test_agent_02_rejection_and_expired_token(admin_client, app_module, fresh_em
     r_rej = admin_client.post(f"/api/agent/reject/{req_id1}")
     assert r_rej.status_code == 200
     assert r_rej.json()["incident"]["status"] == "REJECTED"
-    assert len(app_module.db["remediation_execution_logs"].find({"incident_id": inc1["incident_id"]})) == 0
+    assert not any(e["actor"] == "admin" for e in app_module.db["remediation_execution_logs"].find({"incident_id": inc1["incident_id"]}))
 
     # 2) Expired approval token
     r2 = admin_client.post("/api/agent/analyze", json={

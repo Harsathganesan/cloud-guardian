@@ -97,6 +97,8 @@ def _rate_limit_remaining_text(key):
 
 def _record_fail_attempt(key):
     recent, now_ts = _get_recent_fail_timestamps(key)
+    if recent and now_ts <= recent[-1]:
+        now_ts = recent[-1] + 0.001
     recent.append(now_ts)
     with _rate_lock:
         _fail_attempts[key] = recent
@@ -285,7 +287,12 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
     db["threat_alerts"].insert_one(doc)
     # pyrefly: ignore[unexpected-keyword]
     socketio.emit("threat_alert", {k: v for k, v in doc.items() if k != "_id"}, room="admins")
-    if source != "ml_dataset" and severity in ("HIGH", "CRITICAL"):
+    if (
+        source != "ml_dataset"
+        and severity in ("HIGH", "CRITICAL")
+        and threat_type != "Suspicious Login Step-Up Triggered"
+        and "/auth/stepup" not in description
+    ):
         try:
             security_agent.process_security_event(db, {
                 "target_id": user_id,
@@ -1366,6 +1373,12 @@ def login():
                 error = "Your employee account is deactivated. Contact the administrator."
             else:
                 sec_state = _get_sec_state(emp)
+                if sec_state.get("require_otp_next_login"):
+                    try:
+                        cid = _initiate_otp_login_challenge(emp, ip)
+                        return redirect(url_for("stepup_otp_page", cid=cid))
+                    except Exception as exc:
+                        return render_template("login.html", error=f"OTP verification required, but email delivery failed: {exc}", msg=msg, mode="employee")
                 if sec_state.get("stepup_required") or int(sec_state.get("failed_count", 0)) >= Config.STEPUP_FAIL_THRESHOLD or _is_rate_limited(rl_key):
                     try:
                         cid = _initiate_stepup_challenge(emp, ip)
@@ -1390,7 +1403,7 @@ def login():
                 resource="/login", failure_reason="Exceeded 3 failed login attempts",
                 details=f"Exceeded 3 failed login attempts for '{uname}' - DENIED (wait {rem})", ip_address=ip,
             )
-            return render_template("login.html", error=f"Too many failed login attempts (more than 3). Please try again after 5 minutes ({rem} remaining).", msg=msg, mode="employee")
+            return render_template("login.html", error=f"Account frozen and blocked after 3 failed login attempts. Try again after {rem} or contact admin to resolve.", msg=msg, mode="employee")
         else:
             _record_fail_attempt(rl_key)
             if emp:
@@ -1408,6 +1421,18 @@ def login():
                     "service": "iam", "action": "ConsoleLogin", "status": "failure",
                     "bytes_out": 0, "mfa_used": False,
                 }])
+            if emp and int(_get_sec_state(emp).get("failed_count", 0)) >= Config.STEPUP_FAIL_THRESHOLD:
+                _lock_employee_account(
+                    emp, ip,
+                    f"Account frozen and blocked after {Config.STEPUP_FAIL_THRESHOLD} failed login attempts from IP {ip}",
+                    status_label="FROZEN_3_FAILS",
+                    alert_title="Multiple Failed Logins",
+                )
+                db["login_security_states"].update_one(
+                    {"employee_id": emp["employee_id"]},
+                    {"$set": {"require_otp_next_login": True}},
+                )
+                return render_template("login.html", error="Account frozen and blocked after 3 failed login attempts. Contact administrator to resolve.", msg=msg, mode="employee")
             error = "Invalid employee username or password"
     return render_template("login.html", error=error, msg=msg, mode="employee")
 
@@ -1479,6 +1504,7 @@ def _record_sec_login_attempt(emp, ip, outcome):
         changes = {
             "failed_count": 0,
             "stepup_required": False,
+            "require_otp_next_login": False,
             "pending_verification_status": "VERIFIED",
             "locked_until": None,
             "lock_reason": "",
@@ -1514,6 +1540,7 @@ def _record_security_incident(emp_id, emp_name, incident_type, severity, details
 
 def _lock_employee_account(emp, ip, reason, status_label="DENIED_BY_USER", alert_title="Suspicious Login Blocked"):
     emp_id = emp["employee_id"]
+    _get_sec_state(emp)
     until = (datetime.now(timezone.utc) + timedelta(minutes=Config.STEPUP_LOCK_MINUTES)).isoformat()
     db["login_security_states"].update_one(
         {"employee_id": emp_id},
@@ -1538,6 +1565,35 @@ def _lock_employee_account(emp, ip, reason, status_label="DENIED_BY_USER", alert
             send_security_lock_email(emp["email"], emp.get("name", ""), Config.STEPUP_LOCK_MINUTES, ip, reason)
     except Exception:
         pass
+
+
+def _initiate_otp_login_challenge(emp, ip):
+    """Send a 6-digit OTP to user email when require_otp_next_login is active (after admin resolve)."""
+    emp_id = emp["employee_id"]
+    cid = secrets.token_urlsafe(24)
+    now_utc = datetime.now(timezone.utc)
+    exp_dt = now_utc + timedelta(minutes=Config.STEPUP_TOKEN_EXPIRY_MIN)
+    otp = generate_otp()
+    otp_exp = (now_utc + timedelta(minutes=Config.OTP_EXPIRY_MINUTES)).isoformat()
+    db["stepup_challenges"].insert_one({
+        "challenge_id": cid,
+        "employee_id": emp_id,
+        "email": emp.get("email", "").strip().lower(),
+        "ip_address": ip,
+        "token_used": True,
+        "status": "AWAITING_OTP",
+        "otp_hash": generate_password_hash(otp),
+        "otp_attempts": 0,
+        "otp_max_attempts": Config.STEPUP_OTP_MAX_ATTEMPTS,
+        "otp_used": False,
+        "otp_expires_at_iso": otp_exp,
+        "expires_at": exp_dt,
+        "expires_at_iso": exp_dt.isoformat(),
+        "created_at": now_utc.isoformat(),
+    })
+    if emp.get("email"):
+        send_otp_email(emp["email"], otp, emp.get("name", ""))
+    return cid
 
 
 def _initiate_stepup_challenge(emp, ip):
@@ -1831,12 +1887,14 @@ def api_security_unlock(employee_id):
     emp = db["employees"].find_one({"employee_id": employee_id})
     if not emp:
         return jsonify(error="employee not found"), 404
+    db["employees"].update_one({"employee_id": employee_id}, {"$set": {"is_active": True}})
     db["login_security_states"].update_one(
         {"employee_id": employee_id},
         {"$set": {
             "failed_count": 0,
             "stepup_required": False,
-            "pending_verification_status": "UNLOCKED_BY_ADMIN",
+            "require_otp_next_login": True,
+            "pending_verification_status": "OTP_REQUIRED_ON_LOGIN",
             "locked_until": None,
             "lock_reason": "",
             "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
@@ -2257,9 +2315,6 @@ def api_verify_file_access():
         return jsonify(error="employee session required"), 403
     emp_id = g.user.get("employee_id")
     emp = db["employees"].find_one({"employee_id": emp_id})
-    if not emp or not emp.get("is_active", True):
-        return jsonify(error="employee account not active"), 403
-
     rl_key = f"file_access:{emp_id}"
     if _is_rate_limited(rl_key):
         rem = _rate_limit_remaining_text(rl_key)
@@ -2272,6 +2327,8 @@ def api_verify_file_access():
             details=f"Employee exceeded 3 incorrect file access password attempts - DENIED (wait {rem})",
         )
         return jsonify(error=f"Too many failed file access attempts (more than 3). Please try again after 5 minutes ({rem} remaining)."), 429
+    if not emp or not emp.get("is_active", True):
+        return jsonify(error="employee account not active"), 403
 
     body = request.get_json(force=True)
     password = str(body.get("password", ""))
@@ -2415,6 +2472,25 @@ def api_resolve_alert(alert_id):
     note = str(body.get("note", "")).strip()
     action = note or f"Marked as resolved by {g.user['sub']}"
     db["threat_alerts"].update_one({"alert_id": alert_id}, {"$set": {"status": "RESOLVED", "actionTaken": action}})
+    # Unfreeze affected employee and require OTP on their next login
+    emp = security_agent._find_target_employee(db, a.get("userId") or a.get("employeeName"))
+    if emp:
+        eid = emp["employee_id"]
+        db["employees"].update_one({"employee_id": eid}, {"$set": {"is_active": True}})
+        db["login_security_states"].update_one(
+            {"employee_id": eid},
+            {"$set": {
+                "failed_count": 0,
+                "stepup_required": False,
+                "require_otp_next_login": True,
+                "pending_verification_status": "OTP_REQUIRED_ON_LOGIN",
+                "locked_until": None,
+                "lock_reason": "",
+                "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+            }},
+        )
+        _clear_fail_attempts(f"login:{emp.get('username', '')}")
+        _clear_fail_attempts(f"login:{emp.get('email', '')}")
     updated = db["threat_alerts"].find_one({"alert_id": alert_id})
     # pyrefly: ignore[unexpected-keyword]
     socketio.emit("threat_alert", {k: v for k, v in updated.items() if k != "_id"}, room="admins")
@@ -2436,6 +2512,25 @@ def api_block_from_alert(alert_id):
         _record_employee_logout(emp["employee_id"], reason="blocked_by_admin")
     action = f"Employee account '{emp['employee_id']}' blocked by {g.user['sub']}"
     db["threat_alerts"].update_one({"alert_id": alert_id}, {"$set": {"status": "RESOLVED", "actionTaken": action}})
+    # Unfreeze affected employee and require OTP on their next login
+    emp = security_agent._find_target_employee(db, a.get("userId") or a.get("employeeName"))
+    if emp:
+        eid = emp["employee_id"]
+        db["employees"].update_one({"employee_id": eid}, {"$set": {"is_active": True}})
+        db["login_security_states"].update_one(
+            {"employee_id": eid},
+            {"$set": {
+                "failed_count": 0,
+                "stepup_required": False,
+                "require_otp_next_login": True,
+                "pending_verification_status": "OTP_REQUIRED_ON_LOGIN",
+                "locked_until": None,
+                "lock_reason": "",
+                "updated_at": now_dt().strftime("%Y-%m-%d %H:%M:%S"),
+            }},
+        )
+        _clear_fail_attempts(f"login:{emp.get('username', '')}")
+        _clear_fail_attempts(f"login:{emp.get('email', '')}")
     updated = db["threat_alerts"].find_one({"alert_id": alert_id})
     # pyrefly: ignore[unexpected-keyword]
     socketio.emit("threat_alert", {k: v for k, v in updated.items() if k != "_id"}, room="admins")

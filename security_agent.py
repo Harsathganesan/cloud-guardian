@@ -47,7 +47,7 @@ def _audit(db, incident_id, actor, event, status, details=""):
 def _select_remediation(event_type, risk_score, severity, target_id, finding_id=None):
     """Map threat/event category to root cause, remediation action, and approval requirement."""
     et = (event_type or "").lower()
-    if "failed login" in et or "brute" in et:
+    if "failed login" in et or "failed file" in et or "file access" in et or "brute" in et:
         return {
             "action_type": "temp_lock_account",
             "action_title": f"Temporarily lock user account ({Config.STEPUP_LOCK_MINUTES} min)",
@@ -185,6 +185,26 @@ def process_security_event(db, event_data, url_builder=None):
         req_id = f"APR-{uuid.uuid4().hex[:10].upper()}"
         raw_token = secrets.token_urlsafe(32)
         exp_dt = now + timedelta(minutes=Config.AGENT_APPROVAL_EXPIRY_MIN)
+
+        # Auto-execute remediation inside the system first, then ask Admin to confirm & verify
+        auto_ok, auto_msg = False, ""
+        try:
+            auto_ok, auto_msg = _execute_remediation_action(db, inc_doc, plan_doc)
+        except Exception as exc:
+            auto_msg = str(exc)
+        if auto_ok:
+            db["remediation_execution_logs"].insert_one({
+                "exec_id": f"EXE-{uuid.uuid4().hex[:10].upper()}",
+                "incident_id": inc_id,
+                "action_type": plan_doc["action_type"],
+                "actor": "ai_agent_pre_heal",
+                "success": True,
+                "details": auto_msg,
+                "executed_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+                "created_at": now.isoformat(),
+            })
+            _audit(db, inc_id, "ai_agent", "AUTO_REMEDIATED_AWAITING_CONFIRM", "PENDING_APPROVAL", auto_msg)
+
         req_doc = {
             "request_id": req_id,
             "incident_id": inc_id,
@@ -192,6 +212,7 @@ def process_security_event(db, event_data, url_builder=None):
             "action_type": plan_spec["action_type"],
             "token_hash": _hash_token(raw_token),
             "used": False,
+            "auto_executed": auto_ok,
             "status": "PENDING_APPROVAL",
             "expires_at": exp_dt,
             "expires_at_iso": exp_dt.isoformat(),

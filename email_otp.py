@@ -1,9 +1,22 @@
 """Email OTP generation and Gmail SMTP delivery helper."""
+import os
 import secrets
 import smtplib
 from email.message import EmailMessage
 
 from config import Config
+
+
+def _smtp_send(msg):
+    if os.environ.get("CG_TESTING") == "1":
+        return
+    sender = Config.SMTP_EMAIL
+    app_pwd = Config.SMTP_APP_PASSWORD.replace(" ", "")
+    if not sender or not app_pwd:
+        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD must be configured in .env")
+    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
+        server.login(sender, app_pwd)
+        server.send_message(msg)
 
 
 def generate_otp():
@@ -48,9 +61,7 @@ def send_otp_email(to_email, otp_code, recipient_name=""):
         subtype="html",
     )
 
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_url):
@@ -101,9 +112,7 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_user_resolved_email(user_email, user_name=""):
@@ -139,9 +148,7 @@ def send_user_resolved_email(user_email, user_name=""):
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_recovery_failed_email(admin_email, incident_id, target, details):
@@ -159,9 +166,7 @@ def send_recovery_failed_email(admin_email, incident_id, target, details):
         f"Details: {details}\n\n"
         "Please review this incident in the Cloud Guardian AI Security Agent dashboard.\n"
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_security_confirmation_email(to_email, yes_url, no_url, recipient_name="", ip_address=""):
@@ -210,9 +215,7 @@ def send_security_confirmation_email(to_email, yes_url, no_url, recipient_name="
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_url):
@@ -263,9 +266,7 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_user_resolved_email(user_email, user_name=""):
@@ -301,9 +302,7 @@ def send_user_resolved_email(user_email, user_name=""):
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_recovery_failed_email(admin_email, incident_id, target, details):
@@ -321,9 +320,7 @@ def send_recovery_failed_email(admin_email, incident_id, target, details):
         f"Details: {details}\n\n"
         "Please review this incident in the Cloud Guardian AI Security Agent dashboard.\n"
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_security_lock_email(to_email, recipient_name="", lock_minutes=15, ip_address="", reason="Suspicious login attempt blocked"):
@@ -358,9 +355,7 @@ def send_security_lock_email(to_email, recipient_name="", lock_minutes=15, ip_ad
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_url):
@@ -411,9 +406,7 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_user_resolved_email(user_email, user_name=""):
@@ -449,9 +442,7 @@ def send_user_resolved_email(user_email, user_name=""):
         """,
         subtype="html",
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 
 
 def send_recovery_failed_email(admin_email, incident_id, target, details):
@@ -469,7 +460,5 @@ def send_recovery_failed_email(admin_email, incident_id, target, details):
         f"Details: {details}\n\n"
         "Please review this incident in the Cloud Guardian AI Security Agent dashboard.\n"
     )
-    with smtplib.SMTP_SSL(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as server:
-        server.login(sender, app_pwd)
-        server.send_message(msg)
+    _smtp_send(msg)
 

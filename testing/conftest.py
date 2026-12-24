@@ -23,6 +23,7 @@ SCREENSHOTS_DIR = os.path.join(REPORTS_DIR, "screenshots")
 os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
 
 # Isolate test database BEFORE importing app/config
+os.environ["CG_TESTING"] = "1"
 os.environ["MONGO_DB"] = "cloud_guardian_test"
 os.environ["ALLOW_FALLBACK_DB"] = "true"
 sys.path.insert(0, PROJECT_DIR)
