@@ -592,18 +592,37 @@ const loaders = {
         const plan = inc.plan || {};
         const req = inc.approval || {};
         const ver = inc.verification || {};
-        const pending = inc.status === 'PENDING_APPROVAL' && req.request_id && !req.used;
+        const st = (inc.status || '').toUpperCase();
+        const pending = st === 'PENDING_APPROVAL' && req.request_id && !req.used;
+        const canManualFix = st === 'REJECTED' || st === 'EXECUTION_FAILED' || st === 'RECOVERY_FAILED';
+        const statusBadge = st === 'RESOLVED'
+          ? '<span class="sev low">VERIFIED</span>'
+          : st === 'REJECTED'
+            ? '<span class="sev critical">REJECTED</span>'
+            : st === 'PENDING_APPROVAL'
+              ? '<span class="sev high">PENDING</span>'
+              : `<span class="sev critical">${esc(st || 'PENDING')}</span>`;
+        const verBadge = (st === 'RESOLVED' || ver.verified === true)
+          ? '<span class="sev low">VERIFIED</span>'
+          : (st === 'REJECTED' || st === 'EXECUTION_FAILED' || st === 'RECOVERY_FAILED' || ver.verified === false)
+            ? '<span class="sev critical">NOT VERIFIED</span>'
+            : '<span class="muted small">Awaiting Approval</span>';
+        const actionCell = pending
+          ? `<button class="btn small ok" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','approve')">Approve</button>
+             <button class="btn small bad" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','reject')">Reject</button>`
+          : canManualFix
+            ? `<button class="btn small primary" onclick="event.stopPropagation();agentManualFix('${esc(inc.incident_id)}')">Manual Fix</button>`
+            : st === 'RESOLVED'
+              ? '<span class="sev low">Completed</span>'
+              : '<span class="muted small">Pending</span>';
         return `<tr style="cursor:pointer" onclick="viewAgentIncident('${esc(inc.incident_id)}')">
           <td><b>${esc(inc.incident_id)}</b><div class="small muted">${esc(inc.incident_type)}</div></td>
           <td>${esc(inc.affected_target)}</td>
           <td><span class="sev ${sevCls(inc.severity)}">${esc(inc.risk_score)} (${esc(inc.severity)})</span></td>
           <td class="small">${esc(plan.action_title || inc.action_type)}</td>
-          <td><span class="pill">${esc(inc.status)}</span></td>
-          <td class="small">${ver.verified === true ? '<span class="sev low">VERIFIED</span>' : (ver.verified === false ? '<span class="sev critical">FAILED</span>' : '—')}</td>
-          <td style="white-space:nowrap">
-            ${pending ? `<button class="btn small ok" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','approve')">Approve</button>
-              <button class="btn small bad" onclick="event.stopPropagation();agentDecision('${esc(req.request_id)}','reject')">Reject</button>` : '<span class="muted small">Completed</span>'}
-          </td>
+          <td>${statusBadge}</td>
+          <td class="small">${verBadge}</td>
+          <td style="white-space:nowrap">${actionCell}</td>
         </tr>`;
       }).join('')}
     </table>` : '<div class="muted" style="padding:12px">No incidents analyzed by the AI Security Agent yet.</div>';
@@ -742,6 +761,16 @@ async function agentDecision(reqId, action) {
     loaders.agent();
   } catch (err) {
     toast(err.message || `Failed to ${action}`);
+  }
+}
+
+async function agentManualFix(incId) {
+  try {
+    const res = await post(`/api/agent/manual-fix/${encodeURIComponent(incId)}`, {});
+    toast(res.message || 'Manual fix completed');
+    loaders.agent();
+  } catch (err) {
+    toast(err.message || 'Manual fix failed');
   }
 }
 

@@ -3947,9 +3947,10 @@ def api_agent_dashboard():
     sev_flt = request.args.get("severity", "").strip().upper()
     q_str = request.args.get("q", "").strip().lower()
 
-    all_inc = [{k: v for k, v in i.items() if k != "_id"} for i in db["security_incidents"].find(sort=("created_at", -1), limit=100)]
+    all_inc_raw = [{k: v for k, v in i.items() if k != "_id"} for i in db["security_incidents"].find(sort=("created_at", -1), limit=100)]
     plans_by_inc = {p["incident_id"]: {k: v for k, v in p.items() if k != "_id"} for p in db["remediation_plans"].find()}
     reqs_by_inc = {r["incident_id"]: {k: v for k, v in r.items() if k != "_id" and k != "token_hash"} for r in db["approval_requests"].find()}
+    all_inc = [i for i in all_inc_raw if i.get("incident_id") in plans_by_inc or i.get("incident_id") in reqs_by_inc]
     execs_by_inc = {e["incident_id"]: {k: v for k, v in e.items() if k != "_id"} for e in db["remediation_execution_logs"].find()}
     vers_by_inc = {v["incident_id"]: {k: val for k, val in v.items() if k != "_id"} for v in db["recovery_verification"].find()}
 
@@ -3998,7 +3999,32 @@ def api_agent_approve(request_id):
     ok, msg, code, inc = security_agent.handle_approval_decision(
         db, request_id, "confirm", actor=g.user["sub"], require_token=False,
     )
+    if ok and inc:
+        emp = security_agent._find_target_employee(db, inc.get("employee_id") or inc.get("affected_target_id"))
+        if emp:
+            _clear_fail_attempts(f"login:{emp.get('username', '')}")
+            _clear_fail_attempts(f"login:{emp.get('email', '')}")
     return jsonify(ok=ok, message=msg, incident={k: v for k, v in inc.items() if k != "_id"} if inc else None), code
+
+
+@app.route("/api/agent/manual-fix/<incident_id>", methods=["POST"])
+@login_required("admin")
+def api_agent_manual_fix(incident_id):
+    inc = db["security_incidents"].find_one({"incident_id": incident_id})
+    if not inc:
+        return jsonify(ok=False, message="Incident not found"), 404
+    db["approval_requests"].update_one(
+        {"incident_id": incident_id},
+        {"$set": {"used": True, "status": "APPROVED", "decision_by": f"manual:{g.user['sub']}", "decision_at": now_dt().strftime("%Y-%m-%d %H:%M:%S")}},
+    )
+    updated = security_agent.execute_and_verify(db, incident_id, actor=f"manual:{g.user['sub']}")
+    if updated:
+        emp = security_agent._find_target_employee(db, updated.get("employee_id") or updated.get("affected_target_id"))
+        if emp:
+            _clear_fail_attempts(f"login:{emp.get('username', '')}")
+            _clear_fail_attempts(f"login:{emp.get('email', '')}")
+    ok = bool(updated and updated.get("status") == "RESOLVED")
+    return jsonify(ok=ok, message="Manual fix applied and verified." if ok else "Manual fix completed with issues.", incident={k: v for k, v in updated.items() if k != "_id"} if updated else None)
 
 
 @app.route("/api/agent/reject/<request_id>", methods=["POST"])

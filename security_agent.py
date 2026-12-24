@@ -50,7 +50,7 @@ def _select_remediation(event_type, risk_score, severity, target_id, finding_id=
     if "failed login" in et or "failed file" in et or "file access" in et or "brute" in et:
         return {
             "action_type": "temp_lock_account",
-            "action_title": f"Temporarily lock user account ({Config.STEPUP_LOCK_MINUTES} min)",
+            "action_title": "Temporarily lock user account until Admin resolves",
             "root_cause": "Repeated consecutive failed authentication attempts indicate credential stuffing or brute-force attack.",
             "expected_impact": "Blocks further login attempts for 15 minutes while preserving user data.",
             "requires_approval": True,

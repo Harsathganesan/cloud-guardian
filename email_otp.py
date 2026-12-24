@@ -97,17 +97,23 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
-          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
-          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
-          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
-          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
-            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:540px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #243b61">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#4cc2ff;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 14px;color:#ffffff;font-size:20px">Security Incident &ndash; Admin Approval Required</h2>
+          <table style="width:100%;border-collapse:collapse;background:#111c33;border-radius:10px;overflow:hidden;margin-bottom:16px;font-size:13.5px">
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a;width:130px">Incident ID</td><td style="padding:10px 14px;color:#ffffff;font-weight:600;border-bottom:1px solid #1e2d4a">{inc_id}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Severity / Risk</td><td style="padding:10px 14px;color:#fbbf24;font-weight:700;border-bottom:1px solid #1e2d4a">{sev} &middot; {score}/100</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Affected Target</td><td style="padding:10px 14px;color:#e6edf7;border-bottom:1px solid #1e2d4a">{target}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Detected Issue</td><td style="padding:10px 14px;color:#cbd5e1;border-bottom:1px solid #1e2d4a">{desc}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf">Proposed Action</td><td style="padding:10px 14px;color:#58d68d;font-weight:600">{action_title}</td></tr>
+          </table>
+          <div style="margin:18px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:12px 24px;background:#22c55e;color:#052e16;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;margin-right:10px">Confirm &amp; Verify</a>
+            <a href="{reject_url}" style="display:inline-block;padding:12px 24px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px">Reject</a>
           </div>
-          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf;line-height:1.5">
+            Clicking <b>Confirm &amp; Verify</b> sends a 6-digit Admin OTP to verify your decision and complete recovery. Clicking <b>Reject</b> leaves the incident marked <b>Not Verified</b> for manual Admin review.
+          </p>
         </div>
         """,
         subtype="html",
@@ -135,14 +141,18 @@ def send_user_resolved_email(user_email, user_name=""):
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
-          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
-            A security issue on your account was fixed and verified by Cloud Guardian.
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #22c55e">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#58d68d;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 12px;color:#ffffff;font-size:20px">Security Issue Resolved &amp; Verified</h2>
+          <p style="font-size:14px;margin:0 0 12px;color:#e6edf7">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.6;margin:0 0 14px">
+            Our Autonomous AI Security Agent detected a security event on your Cloud Guardian account, applied the required protection, and verified recovery with administrator approval.
           </p>
-          <p style="font-size:13px;color:#9bb0cf;margin:0">
-            If you did not perform this activity, please contact your administrator.
+          <div style="padding:12px 14px;background:#111c33;border-left:3px solid #22c55e;border-radius:6px;font-size:13px;color:#9bb0cf;margin-bottom:14px">
+            Your account is active and ready. For your security, an Email OTP will be required on your next sign-in.
+          </div>
+          <p style="font-size:12.5px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator immediately.
           </p>
         </div>
         """,
@@ -251,17 +261,23 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
-          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
-          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
-          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
-          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
-            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:540px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #243b61">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#4cc2ff;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 14px;color:#ffffff;font-size:20px">Security Incident &ndash; Admin Approval Required</h2>
+          <table style="width:100%;border-collapse:collapse;background:#111c33;border-radius:10px;overflow:hidden;margin-bottom:16px;font-size:13.5px">
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a;width:130px">Incident ID</td><td style="padding:10px 14px;color:#ffffff;font-weight:600;border-bottom:1px solid #1e2d4a">{inc_id}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Severity / Risk</td><td style="padding:10px 14px;color:#fbbf24;font-weight:700;border-bottom:1px solid #1e2d4a">{sev} &middot; {score}/100</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Affected Target</td><td style="padding:10px 14px;color:#e6edf7;border-bottom:1px solid #1e2d4a">{target}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Detected Issue</td><td style="padding:10px 14px;color:#cbd5e1;border-bottom:1px solid #1e2d4a">{desc}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf">Proposed Action</td><td style="padding:10px 14px;color:#58d68d;font-weight:600">{action_title}</td></tr>
+          </table>
+          <div style="margin:18px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:12px 24px;background:#22c55e;color:#052e16;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;margin-right:10px">Confirm &amp; Verify</a>
+            <a href="{reject_url}" style="display:inline-block;padding:12px 24px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px">Reject</a>
           </div>
-          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf;line-height:1.5">
+            Clicking <b>Confirm &amp; Verify</b> sends a 6-digit Admin OTP to verify your decision and complete recovery. Clicking <b>Reject</b> leaves the incident marked <b>Not Verified</b> for manual Admin review.
+          </p>
         </div>
         """,
         subtype="html",
@@ -289,14 +305,18 @@ def send_user_resolved_email(user_email, user_name=""):
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
-          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
-            A security issue on your account was fixed and verified by Cloud Guardian.
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #22c55e">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#58d68d;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 12px;color:#ffffff;font-size:20px">Security Issue Resolved &amp; Verified</h2>
+          <p style="font-size:14px;margin:0 0 12px;color:#e6edf7">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.6;margin:0 0 14px">
+            Our Autonomous AI Security Agent detected a security event on your Cloud Guardian account, applied the required protection, and verified recovery with administrator approval.
           </p>
-          <p style="font-size:13px;color:#9bb0cf;margin:0">
-            If you did not perform this activity, please contact your administrator.
+          <div style="padding:12px 14px;background:#111c33;border-left:3px solid #22c55e;border-radius:6px;font-size:13px;color:#9bb0cf;margin-bottom:14px">
+            Your account is active and ready. For your security, an Email OTP will be required on your next sign-in.
+          </div>
+          <p style="font-size:12.5px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator immediately.
           </p>
         </div>
         """,
@@ -391,17 +411,23 @@ def send_admin_approval_email(admin_email, incident, plan, confirm_url, reject_u
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #2b426d">
-          <h2 style="margin:0 0 6px;color:#4cc2ff;font-size:18px">Security Alert &ndash; Approval Needed</h2>
-          <p style="margin:0 0 14px;color:#9bb0cf;font-size:13px"><b>{inc_id}</b> &middot; Risk <b>{score}/100 ({sev})</b></p>
-          <p style="margin:0 0 8px;font-size:14px"><b>Target:</b> {target}</p>
-          <p style="margin:0 0 8px;font-size:14px;color:#cbd5e1"><b>Issue:</b> {desc}</p>
-          <p style="margin:0 0 16px;font-size:14px;color:#58d68d"><b>Proposed Fix:</b> {action_title}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
-            <a href="{confirm_url}" style="display:inline-block;padding:11px 20px;background:#22c55e;color:#06130b;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Confirm</a>
-            <a href="{reject_url}" style="display:inline-block;padding:11px 20px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px">Reject</a>
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:540px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #243b61">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#4cc2ff;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 14px;color:#ffffff;font-size:20px">Security Incident &ndash; Admin Approval Required</h2>
+          <table style="width:100%;border-collapse:collapse;background:#111c33;border-radius:10px;overflow:hidden;margin-bottom:16px;font-size:13.5px">
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a;width:130px">Incident ID</td><td style="padding:10px 14px;color:#ffffff;font-weight:600;border-bottom:1px solid #1e2d4a">{inc_id}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Severity / Risk</td><td style="padding:10px 14px;color:#fbbf24;font-weight:700;border-bottom:1px solid #1e2d4a">{sev} &middot; {score}/100</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Affected Target</td><td style="padding:10px 14px;color:#e6edf7;border-bottom:1px solid #1e2d4a">{target}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf;border-bottom:1px solid #1e2d4a">Detected Issue</td><td style="padding:10px 14px;color:#cbd5e1;border-bottom:1px solid #1e2d4a">{desc}</td></tr>
+            <tr><td style="padding:10px 14px;color:#9bb0cf">Proposed Action</td><td style="padding:10px 14px;color:#58d68d;font-weight:600">{action_title}</td></tr>
+          </table>
+          <div style="margin:18px 0">
+            <a href="{confirm_url}" style="display:inline-block;padding:12px 24px;background:#22c55e;color:#052e16;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px;margin-right:10px">Confirm &amp; Verify</a>
+            <a href="{reject_url}" style="display:inline-block;padding:12px 24px;background:#ef4444;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:14px">Reject</a>
           </div>
-          <p style="margin:0;font-size:12px;color:#9bb0cf">Clicking Confirm will send a 6-digit OTP to verify and apply the fix automatically.</p>
+          <p style="margin:0;font-size:12px;color:#9bb0cf;line-height:1.5">
+            Clicking <b>Confirm &amp; Verify</b> sends a 6-digit Admin OTP to verify your decision and complete recovery. Clicking <b>Reject</b> leaves the incident marked <b>Not Verified</b> for manual Admin review.
+          </p>
         </div>
         """,
         subtype="html",
@@ -429,14 +455,18 @@ def send_user_resolved_email(user_email, user_name=""):
     )
     msg.add_alternative(
         f"""
-        <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:22px;background:#0b1220;color:#e6edf7;border-radius:12px;border:1px solid #22c55e">
-          <h2 style="margin:0 0 8px;color:#58d68d;font-size:18px">Security Issue Resolved</h2>
-          <p style="font-size:14px;margin:0 0 10px">{greeting}</p>
-          <p style="font-size:14px;color:#cbd5e1;line-height:1.5;margin:0 0 10px">
-            A security issue on your account was fixed and verified by Cloud Guardian.
+        <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:26px;background:#0b1220;color:#e6edf7;border-radius:14px;border:1px solid #22c55e">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#58d68d;margin-bottom:6px">AI-Based Autonomous Cloud Security Guardian</div>
+          <h2 style="margin:0 0 12px;color:#ffffff;font-size:20px">Security Issue Resolved &amp; Verified</h2>
+          <p style="font-size:14px;margin:0 0 12px;color:#e6edf7">{greeting}</p>
+          <p style="font-size:14px;color:#cbd5e1;line-height:1.6;margin:0 0 14px">
+            Our Autonomous AI Security Agent detected a security event on your Cloud Guardian account, applied the required protection, and verified recovery with administrator approval.
           </p>
-          <p style="font-size:13px;color:#9bb0cf;margin:0">
-            If you did not perform this activity, please contact your administrator.
+          <div style="padding:12px 14px;background:#111c33;border-left:3px solid #22c55e;border-radius:6px;font-size:13px;color:#9bb0cf;margin-bottom:14px">
+            Your account is active and ready. For your security, an Email OTP will be required on your next sign-in.
+          </div>
+          <p style="font-size:12.5px;color:#9bb0cf;margin:0">
+            If you did not perform this activity, please contact your administrator immediately.
           </p>
         </div>
         """,
