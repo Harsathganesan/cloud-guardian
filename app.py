@@ -616,21 +616,23 @@ def compute_behaviour_baselines(logs=None, emps_list=None, persist=False):
             login_time_12 = latest_login or "—"
         latest_hr = int(latest_login.split(":")[0]) if latest_login and ":" in latest_login else None
 
+        today_str = now_date_time()[0]
         files_by_day = {}
         dl_by_day = {}
         for f in file_logs:
             files_by_day[f["date"]] = files_by_day.get(f["date"], 0) + 1
             if f["activity_type"] == "FILE_DOWNLOAD":
                 dl_by_day[f["date"]] = dl_by_day.get(f["date"], 0) + 1
-        exceeded_file_limit = any(c > Config.MAX_DAILY_FILE_ACCESS for c in files_by_day.values())
-        latest_file_day = max(files_by_day.keys()) if files_by_day else None
-        files_today = files_by_day.get(latest_file_day, 0) if latest_file_day else 0
-        downloads_today = dl_by_day.get(latest_file_day, 0) if latest_file_day else 0
+        files_today = files_by_day.get(today_str, 0)
+        downloads_today = dl_by_day.get(today_str, 0)
+        exceeded_file_limit = files_today > Config.MAX_DAILY_FILE_ACCESS or any(
+            a.get("anomaly_type") == "File Access Anomaly" for a in anom_by_emp.get(eid, [])
+        )
         file_status = "UNUSUAL" if exceeded_file_limit else ("LEARNING" if n == 0 else "NORMAL")
 
         emp_anoms = anom_by_emp.get(eid, [])
         outside_9_to_5 = latest_hr is not None and (latest_hr < Config.WORK_HOUR_START or latest_hr >= Config.WORK_HOUR_END)
-        if outside_9_to_5 or exceeded_file_limit:
+        if outside_9_to_5 or exceeded_file_limit or len(emp_anoms) > 0:
             status = "UNUSUAL"
         elif latest_hr is not None:
             status = "NORMAL"

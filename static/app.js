@@ -1025,7 +1025,7 @@ async function viewUserBehaviour(empId) {
         <div class="card"><div class="l">Avg vs Actual Downloads</div><div class="v" style="font-size:15px">${b.avg_daily_downloads ?? 0}/day vs ${act.downloads}</div></div>
         <div class="card"><div class="l">Status</div><div class="v" style="font-size:16px">${esc(stText)}</div></div>
       </div>
-      <p class="muted small"><b>Normal Working Hours:</b> ${esc(normHrs)}</p>
+      <p class="muted small"><b>Baseline Learning:</b> ${b.baseline_reliable ? `Established (${b.history_days || 7}+ days)` : `Learning (${b.history_days || 0}/${b.min_baseline_days || 7} days)`} &middot; <b>Normal Working Hours:</b> ${esc(normHrs)}</p>
       <p class="muted small"><b>Current Activity Hours (Today):</b> ${esc(curHrs)}</p>
       <div class="grid2" style="margin-bottom:12px">
         <div class="panel"><h3>Baseline vs Actual (Today)</h3><canvas id="chUbaBaselineVsActual" style="max-height:180px"></canvas></div>
@@ -1033,7 +1033,7 @@ async function viewUserBehaviour(empId) {
       </div>
       <h4 style="margin:8px 0">Detected Unusual Activities (${d.anomalies.length})</h4>
       <table><tr><th>Type</th><th>Risk</th><th>Reason &amp; Deviation</th><th>Time</th><th>Status</th></tr>
-        ${d.anomalies.map(a => `<tr><td>${esc(a.anomaly_type)}</td><td><b>${a.risk_score}</b> (${esc(a.severity)})</td><td class="small"><b>Expected:</b> ${esc(a.expected_behaviour)}<br><b>Actual:</b> ${esc(a.actual_behaviour)}<br><span class="muted">${esc(a.deviation_details)}</span></td><td>${esc(fmt12(a.detected_at))}</td><td>${esc(a.review_status)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No unusual activities detected.</td></tr>'}
+        ${d.anomalies.map(a => `<tr><td>${esc(a.anomaly_type)}</td><td><b>${a.risk_score}</b> (${esc(a.severity)})</td><td class="small"><b>Expected:</b> ${esc(a.expected_behaviour)}<br><b>Actual:</b> ${esc(a.actual_behaviour)}<br><span class="muted">${esc(a.deviation_details)}</span></td><td>${esc(fmt12(a.detected_at))}</td><td>${a.review_status === 'OPEN' ? `<button class="btn small ok" onclick="reviewAnomaly('${esc(a.anomaly_id)}').then(()=>viewUserBehaviour('${esc(b.employee_id)}'))">Mark Reviewed</button>` : `<span class="sev low">${esc(a.review_status)}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No unusual activities detected.</td></tr>'}
       </table>
       <div class="grid2" style="margin-top:12px">
         <div><h4>Login &amp; Logout History</h4>
