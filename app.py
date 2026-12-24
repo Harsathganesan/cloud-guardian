@@ -295,6 +295,7 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
         and "/auth/stepup" not in description
     ):
         try:
+            skip_mail = any(k in threat_type.lower() for k in ("outside", "time anomaly", "login anomaly"))
             security_agent.process_security_event(db, {
                 "target_id": user_id,
                 "target_name": employee_name,
@@ -304,6 +305,7 @@ def _create_or_update_threat_alert(user_id, employee_name, threat_type, descript
                 "risk_score": 85 if severity == "CRITICAL" else 65,
                 "alert_id": doc["alert_id"],
                 "ip_address": ip_address,
+                "skip_email": skip_mail,
             }, url_builder=_agent_url_builder)
         except Exception:
             pass

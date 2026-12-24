@@ -232,7 +232,10 @@ def process_security_event(db, event_data, url_builder=None):
         if a.get("email") and a["email"] != "admin@cloudguardian.local" and a.get("is_verified", True)
     ]
     admin_email = admin_emails[0] if admin_emails else Config.ADMIN_ALERT_EMAIL
-    if admin_email and url_builder:
+    skip_off_hours = bool(event_data.get("skip_email")) or any(
+        k in event_type.lower() for k in ("outside", "time anomaly", "login anomaly")
+    )
+    if admin_email and url_builder and not skip_off_hours:
         confirm_url = url_builder("confirm", req_id, raw_token)
         reject_url = url_builder("reject", req_id, raw_token)
         try:
