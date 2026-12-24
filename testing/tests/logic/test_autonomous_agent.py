@@ -80,7 +80,7 @@ def test_agent_01_full_workflow_email_approval_heal_verify_and_user_notify(
     assert len(user_emails) == 1 and user_emails[0]["to"] == "qa@cloudguardian.test"
 
     st = app_module.db["login_security_states"].find_one({"employee_id": emp_id})
-    assert st and st.get("locked_until") is not None
+    assert st and st.get("locked_until") is None and st.get("require_otp_next_login") is True
 
 
 @pytest.mark.logic

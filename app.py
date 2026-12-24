@@ -3924,6 +3924,11 @@ def agent_approval_verify_otp():
             title="Admin OTP Verification",
             error=message,
         ), code
+    if inc:
+        emp = security_agent._find_target_employee(db, inc.get("employee_id") or inc.get("affected_target_id"))
+        if emp:
+            _clear_fail_attempts(f"login:{emp.get('username', '')}")
+            _clear_fail_attempts(f"login:{emp.get('email', '')}")
     resp = Response(render_template(
         "stepup_otp.html", cid="", blocked=True,
         title="Success \u2013 Issue Resolved",
@@ -3931,6 +3936,7 @@ def agent_approval_verify_otp():
         msg=message,
     ), status=200)
     resp.delete_cookie("cg_agent_csrf")
+    resp.delete_cookie("cg_frozen_user")
     return resp
 
 

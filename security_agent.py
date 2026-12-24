@@ -472,6 +472,30 @@ def execute_and_verify(db, incident_id, actor="admin", url_builder=None):
 
     # Notify affected registered user if this incident targets an employee with an email
     emp = _find_target_employee(db, inc.get("employee_id") or inc.get("affected_target_id"))
+    if emp and plan["action_type"] == "temp_lock_account":
+        eid = emp["employee_id"]
+        db["employees"].update_one({"employee_id": eid}, {"$set": {"is_active": True}})
+        db["login_security_states"].update_one(
+            {"employee_id": eid},
+            {"$set": {
+                "failed_count": 0,
+                "stepup_required": False,
+                "require_otp_next_login": True,
+                "pending_verification_status": "OTP_REQUIRED_ON_LOGIN",
+                "locked_until": None,
+                "lock_reason": "",
+                "updated_at": _now_utc().strftime("%Y-%m-%d %H:%M:%S"),
+            }},
+        )
+        for a in db["threat_alerts"].find({"userId": eid, "status": "ACTIVE"}):
+            if a.get("threatType") in ("Multiple Failed Logins", "Unauthorized Access", "File Access Anomaly"):
+                db["threat_alerts"].update_one(
+                    {"alert_id": a["alert_id"]},
+                    {"$set": {"status": "RESOLVED", "actionTaken": f"Resolved by Admin via Autonomous AI Agent ({incident_id})"}},
+                )
+        db["rate_limits"].delete_many({"key": f"login:{emp.get('email', '')}"})
+        db["rate_limits"].delete_many({"key": f"login:{emp.get('username', '')}"})
+
     if emp and emp.get("email"):
         try:
             send_user_resolved_email(emp["email"], emp.get("name", ""))
