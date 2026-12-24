@@ -447,31 +447,6 @@ const loaders = {
         </td>
       </tr>`).join('') || '<tr><td colspan="6" class="empty">No threat alerts found.</td></tr>'}
     </table>`;
-    try {
-      const su = await api('/api/security/stepup-overview');
-      $('#stepupStatesTable').innerHTML = (su.states && su.states.length) ? `<table>
-        <tr><th>Employee</th><th>Failed Count</th><th>Verification Status</th><th>Account Lock</th><th>Actions</th></tr>
-        ${su.states.map(st => `<tr>
-          <td><b>${esc(st.employee_id)}</b> <span class="muted small">${esc(st.email || st.username)}</span></td>
-          <td>${esc(st.failed_count || 0)}</td>
-          <td><span class="pill">${esc(st.pending_verification_status || 'NONE')}</span></td>
-          <td>${st.is_locked ? `<span class="sev critical">LOCKED</span> <span class="small muted">${esc(st.lock_reason || '')}</span>` : '<span class="sev low">ACTIVE</span>'}</td>
-          <td>${st.is_locked || st.failed_count > 0 ? `<button class="btn small ok" onclick="unlockEmployee('${esc(st.employee_id)}')">Unlock / Reset</button>` : '—'}</td>
-        </tr>`).join('')}
-      </table>` : '<div class="muted small">No step-up login states recorded yet.</div>';
-
-      $('#stepupIncidentsTable').innerHTML = (su.incidents && su.incidents.length) ? `<table>
-        <tr><th>Incident</th><th>Employee</th><th>IP</th><th>Details</th><th>Detected At</th><th>Severity</th></tr>
-        ${su.incidents.map(inc => `<tr>
-          <td><b>${esc(inc.incident_type)}</b></td>
-          <td>${esc(inc.employee_name)} <span class="muted small">(${esc(inc.employee_id)})</span></td>
-          <td>${esc(inc.ip_address || '—')}</td>
-          <td class="small">${esc(inc.details)}</td>
-          <td class="small">${esc(fmt12(inc.detected_at))}</td>
-          <td><span class="sev ${(inc.severity || 'high').toLowerCase()}">${esc(inc.severity)}</span></td>
-        </tr>`).join('')}
-      </table>` : '<div class="muted small">No suspicious login incidents recorded yet.</div>';
-    } catch (_) {}
   },
   async users() {
     try {
@@ -632,19 +607,6 @@ const loaders = {
         </tr>`;
       }).join('')}
     </table>` : '<div class="muted" style="padding:12px">No incidents analyzed by the AI Security Agent yet.</div>';
-
-    const audits = d.audit_logs || [];
-    $('#agentAuditTable').innerHTML = audits.length ? `<table>
-      <tr><th>Time</th><th>Incident</th><th>Actor</th><th>Event</th><th>Status</th><th>Details</th></tr>
-      ${audits.slice(0, 25).map(a => `<tr>
-        <td class="small">${esc(a.timestamp)}</td>
-        <td class="small"><b>${esc(a.incident_id)}</b></td>
-        <td class="small">${esc(a.actor)}</td>
-        <td class="small">${esc(a.event)}</td>
-        <td><span class="pill">${esc(a.status)}</span></td>
-        <td class="small">${esc(a.details)}</td>
-      </tr>`).join('')}
-    </table>` : '<div class="muted small">No audit entries yet.</div>';
   },
 };
 
