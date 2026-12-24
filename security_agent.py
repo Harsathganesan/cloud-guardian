@@ -186,12 +186,13 @@ def process_security_event(db, event_data, url_builder=None):
         raw_token = secrets.token_urlsafe(32)
         exp_dt = now + timedelta(minutes=Config.AGENT_APPROVAL_EXPIRY_MIN)
 
-        # Auto-execute remediation inside the system first, then ask Admin to confirm & verify
+        # Auto-execute non-destructive remediation first; wait for Admin confirm before deactivating active sessions
         auto_ok, auto_msg = False, ""
-        try:
-            auto_ok, auto_msg = _execute_remediation_action(db, inc_doc, plan_doc)
-        except Exception as exc:
-            auto_msg = str(exc)
+        if plan_doc["action_type"] not in ("restrict_account", "revoke_session_access"):
+            try:
+                auto_ok, auto_msg = _execute_remediation_action(db, inc_doc, plan_doc)
+            except Exception as exc:
+                auto_msg = str(exc)
         if auto_ok:
             db["remediation_execution_logs"].insert_one({
                 "exec_id": f"EXE-{uuid.uuid4().hex[:10].upper()}",
@@ -268,9 +269,10 @@ def _execute_remediation_action(db, inc, plan):
         until = (now + timedelta(minutes=Config.STEPUP_LOCK_MINUTES)).isoformat()
         st = db["login_security_states"].find_one({"employee_id": eid})
         if st:
+            keep_status = st.get("pending_verification_status") if st.get("pending_verification_status") == "FROZEN_3_FAILS" else "LOCKED_BY_AGENT"
             db["login_security_states"].update_one(
                 {"employee_id": eid},
-                {"$set": {"locked_until": until, "lock_reason": "Autonomous AI Agent self-healing lock", "pending_verification_status": "LOCKED_BY_AGENT"}},
+                {"$set": {"locked_until": until, "lock_reason": "Autonomous AI Agent self-healing lock", "pending_verification_status": keep_status}},
             )
         else:
             db["login_security_states"].insert_one({

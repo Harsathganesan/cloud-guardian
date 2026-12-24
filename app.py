@@ -1337,7 +1337,7 @@ def login():
             if f_emp:
                 f_locked, _, _ = _is_account_locked(f_emp["employee_id"])
                 f_st = db["login_security_states"].find_one({"employee_id": f_emp["employee_id"]}) or {}
-                if f_locked and f_st.get("pending_verification_status") == "FROZEN_3_FAILS":
+                if f_locked and f_st.get("pending_verification_status") in ("FROZEN_3_FAILS", "LOCKED_BY_AGENT"):
                     return render_template(
                         "login.html",
                         error="Account frozen and blocked after 3 failed login attempts. Only an administrator can resolve and unlock your account.",
@@ -1363,7 +1363,7 @@ def login():
                 )
                 resp = Response(render_template(
                     "login.html",
-                    error=f"Account frozen and locked due to suspicious activity ({lock_rem}). Contact your administrator to resolve.",
+                    error=f"Account frozen and locked ({lock_rem}). Contact your administrator to resolve.",
                     msg=msg, mode="employee", login_frozen=True,
                 ))
                 resp.set_cookie("cg_frozen_user", uname, httponly=True, samesite="Lax", max_age=86400)
@@ -1500,7 +1500,7 @@ def _is_account_locked(emp_id):
     st = db["login_security_states"].find_one({"employee_id": emp_id})
     if not st or not st.get("locked_until"):
         return False, "", ""
-    if st.get("pending_verification_status") == "FROZEN_3_FAILS":
+    if st.get("pending_verification_status") in ("FROZEN_3_FAILS", "LOCKED_BY_AGENT"):
         return True, "Admin resolve required", st.get("lock_reason", "Account frozen after 3 failed login attempts.")
     try:
         until_dt = datetime.fromisoformat(str(st["locked_until"]))

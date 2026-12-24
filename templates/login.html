@@ -134,5 +134,10 @@
       </div>
     </div>
   </div>
+  <script>
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  </script>
 </body>
 </html>
