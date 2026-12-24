@@ -320,9 +320,17 @@ const loaders = {
     });
 
     const t = Object.entries(s.types || {});
+    const catPalette = ['#38bdf8', '#f43f5e', '#f59e0b', '#a855f7', '#22c55e', '#fb923c', '#ec4899', '#14b8a6'];
     chart('chTypes', {
       type: 'bar',
-      data: { labels: t.length ? t.map(x => x[0]) : ['None'], datasets: [{ data: t.length ? t.map(x => x[1]) : [0], backgroundColor: COLORS.high, borderRadius: 6 }] },
+      data: {
+        labels: t.length ? t.map(x => x[0]) : ['None'],
+        datasets: [{
+          data: t.length ? t.map(x => x[1]) : [0],
+          backgroundColor: t.length ? t.map((_, i) => catPalette[i % catPalette.length]) : [COLORS.accent],
+          borderRadius: 6,
+        }],
+      },
       options: {
         animation: { duration: 1500, easing: 'easeInOutQuart' },
         indexAxis: 'y',
