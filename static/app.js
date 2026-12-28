@@ -1,5 +1,5 @@
 const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
-const COLORS = {critical:'#ff5d6c', high:'#ff9f43', medium:'#f7d046', low:'#58d68d', accent:'#4cc2ff'};
+const COLORS = {critical:'#dc2626', high:'#ea580c', medium:'#d97706', low:'#16a34a', accent:'#0284c7'};
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const charts = {};
@@ -152,7 +152,7 @@ function chart(id, cfg) {
     });
   }
 }
-Chart.defaults.color = '#8a99b3'; Chart.defaults.borderColor = '#2a3750';
+Chart.defaults.color = '#475569'; Chart.defaults.borderColor = '#e2e8f0';
 
 // ---------------------------------------------------------------- tabs
 function staggerTab(sec) {
