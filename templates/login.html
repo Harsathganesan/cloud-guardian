@@ -286,7 +286,8 @@
       <form class="auth-form" id="loginForm" method="post"
         action="{{ url_for('admin_login') if mode == 'admin' else url_for('login') }}" autocomplete="off">
         <label>Email or Username
-          <input name="username" placeholder="Enter your email or username" required autofocus {{ 'disabled' if login_frozen else '' }}>
+          <input name="username" placeholder="Enter your email or username" required autofocus {{ 'disabled' if
+            login_frozen else '' }}>
         </label>
         <label>Password
           <div class="pwd-wrap">
@@ -297,14 +298,15 @@
           </div>
         </label>
         <label>Role
-          <select id="loginRole" {{ 'disabled' if login_frozen else '' }}
-            data-admin-url="{{ url_for('admin_login') }}" data-user-url="{{ url_for('login') }}"
+          <select id="loginRole" {{ 'disabled' if login_frozen else '' }} data-admin-url="{{ url_for('admin_login') }}"
+            data-user-url="{{ url_for('login') }}"
             onchange="document.getElementById('loginForm').action = this.value === 'admin' ? this.dataset.adminUrl : this.dataset.userUrl">
             <option value="user" {{ 'selected' if mode !='admin' else '' }}>User</option>
             <option value="admin" {{ 'selected' if mode=='admin' else '' }}>Admin</option>
           </select>
         </label>
-        <button class="btn primary auth-submit" type="submit" {{ 'disabled' if login_frozen else '' }}>{{ 'Account Frozen — Waiting for Admin Resolve' if login_frozen else 'Sign In' }}</button>
+        <button class="btn primary auth-submit" type="submit" {{ 'disabled' if login_frozen else '' }}>{{ 'Account
+          Frozen — Waiting for Admin Resolve' if login_frozen else 'Sign In' }}</button>
       </form>
       {% if login_frozen %}
       <div style="text-align:center;font-size:12.5px">
