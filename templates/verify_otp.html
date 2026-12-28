@@ -15,7 +15,7 @@
   .auth-shell{
     width:min(940px,100%);display:grid;grid-template-columns:1.05fr 1fr;
     background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;
-    box-shadow:0 24px 60px rgba(0,0,0,.45);
+    box-shadow:0 18px 45px rgba(15,23,42,.10);
   }
   .auth-hero{
     padding:44px 36px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:12px;
@@ -78,7 +78,7 @@
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px">
         <span class="muted small" id="resendHint">Didn't receive the OTP?</span>
-        <button type="button" class="btn small" id="resendOtpBtn" onclick="resendOtp()">Resend OTP</button>
+        <button type="button" class="btn small" id="resendOtpBtn" data-cooldown="{{ cooldown or 0 }}" onclick="resendOtp()">Resend OTP</button>
       </div>
 
       <div class="auth-foot">
@@ -89,8 +89,8 @@
   </div>
 
 <script>
-let cooldown = Number({{ cooldown or 0 }});
 const btn = document.getElementById('resendOtpBtn');
+let cooldown = Number(btn.dataset.cooldown || 0);
 const hint = document.getElementById('resendHint');
 const alertBox = document.getElementById('otpAlertBox');
 
