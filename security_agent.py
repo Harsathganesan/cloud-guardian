@@ -645,7 +645,7 @@ def complete_email_confirm_otp(db, request_id, otp_code, actor="email_admin_otp"
             if attempts >= max_att:
                 db["approval_requests"].update_one({"request_id": request_id}, {"$set": {"status": "BLOCKED", "otp_used": True}})
                 return False, "Maximum OTP attempts exceeded.", 403, None
-            return False, f"Incorrect OTP. {max_att - attempts} attempt(s) remaining.", 400
+            return False, f"Incorrect OTP. {max_att - attempts} attempt(s) remaining.", 400, None
 
         db["approval_requests"].update_one(
             {"request_id": request_id},

@@ -305,3 +305,112 @@ def test_cov_08_mongo_wrapper_and_fallback_store_methods(tmp_path):
     assert len(col.find(sort=("x", -1), limit=1)) == 1
     col.delete_many({"x": 1})
     assert col.count() == 0
+
+
+@pytest.mark.logic
+def test_cov_09_email_templates_and_smtp(monkeypatch):
+    """Cover email_otp.py message builders and SMTP SSL delivery path with mocked smtplib."""
+    import os
+    import smtplib
+    from unittest.mock import MagicMock
+    import email_otp
+    from config import Config
+
+    sent_msgs = []
+    mock_srv = MagicMock()
+    mock_srv.__enter__.return_value = mock_srv
+    mock_srv.send_message.side_effect = lambda m: sent_msgs.append(m)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", lambda *a, **kw: mock_srv)
+    monkeypatch.setattr(Config, "SMTP_EMAIL", "sender@cloudguardian.test")
+    monkeypatch.setattr(Config, "SMTP_APP_PASSWORD", "abcd efgh ijkl mnop")
+    monkeypatch.setenv("CG_TESTING", "0")
+
+    email_otp.send_otp_email("u@test.com", "123456", "Alice")
+    email_otp.send_admin_approval_email(
+        "adm@test.com",
+        {"incident_id": "INC-1", "affected_target": "EMP-1", "details": "Brute force", "risk_score": 88, "severity": "CRITICAL"},
+        {"ai_analysis": "Analysis", "root_cause": "Bad pwd", "action_title": "Lock", "expected_impact": "Safe"},
+        "http://localhost/confirm", "http://localhost/reject",
+    )
+    email_otp.send_user_resolved_email("u@test.com", "Alice")
+    email_otp.send_recovery_failed_email("adm@test.com", "INC-1", "EMP-1", "Check failed")
+    email_otp.send_security_confirmation_email("u@test.com", "http://localhost/yes", "http://localhost/no", "Alice", "1.2.3.4")
+    email_otp.send_security_lock_email("u@test.com", "Alice", 15, "1.2.3.4", "Denied by user")
+
+    assert len(sent_msgs) == 6
+    assert "123456" in sent_msgs[0]["Subject"]
+    assert "INC-1" in sent_msgs[1]["Subject"]
+
+    monkeypatch.setenv("CG_TESTING", "1")
+    monkeypatch.setattr(Config, "SMTP_EMAIL", "")
+    with pytest.raises(RuntimeError):
+        email_otp.send_otp_email("u@test.com", "123456")
+
+
+@pytest.mark.logic
+def test_cov_10_agent_remediation_and_app_routes(admin_client, app_module, fresh_employee, monkeypatch):
+    """Cover security_agent.py remediation actions, email OTP errors, and app.py CRUD/manual-fix routes."""
+    import security_agent
+    monkeypatch.setattr(security_agent, "send_admin_approval_email", lambda *a, **kw: None)
+    monkeypatch.setattr(security_agent, "send_otp_email", lambda *a, **kw: None)
+    monkeypatch.setattr(security_agent, "send_user_resolved_email", lambda *a, **kw: None)
+
+    emp_id = fresh_employee["employee_id"]
+
+    # 1) Test IAM, API key rotation, and S3 remediation + verification
+    for ev_type, target, fid in [
+        ("IAM Wildcard Policy", "IAM-ADMIN-WILDCARD", "IAM-ADMIN-WILDCARD"),
+        ("Data Exfiltration API Key", "API-KEY-1", None),
+        ("Unauthorized Access", emp_id, None),
+        ("Suspicious Behaviour", emp_id, None),
+    ]:
+        r = admin_client.post("/api/agent/analyze", json={
+            "target_id": target, "target_name": target, "event_type": ev_type,
+            "severity": "HIGH", "risk_score": 72, "finding_id": fid,
+        })
+        assert r.status_code == 200
+        inc = r.json()["incident"]
+        req_id = inc.get("approval_request_id")
+        if req_id and inc["status"] == "PENDING_APPROVAL":
+            r_app = admin_client.post(f"/api/agent/approve/{req_id}")
+            assert r_app.status_code == 200
+
+    # 2) Test Reject -> Manual Fix endpoint
+    r_rej_inc = admin_client.post("/api/agent/analyze", json={
+        "target_id": emp_id, "target_name": emp_id, "event_type": "Multiple Failed Logins",
+        "severity": "HIGH", "risk_score": 75,
+    })
+    inc_r = r_rej_inc.json()["incident"]
+    assert admin_client.post(f"/api/agent/reject/{inc_r['approval_request_id']}").status_code == 200
+    r_mf = admin_client.post(f"/api/agent/manual-fix/{inc_r['incident_id']}")
+    assert r_mf.status_code == 200 and r_mf.json()["ok"] is True
+
+    # 3) Test complete_email_confirm_otp error paths (wrong OTP & max attempts)
+    r_otp_inc = admin_client.post("/api/agent/analyze", json={
+        "target_id": "S3-PUBLIC-READ", "target_name": "S3", "event_type": "Public S3 Storage Exposure",
+        "severity": "CRITICAL", "risk_score": 88, "finding_id": "S3-PUBLIC-READ",
+    })
+    req_otp = r_otp_inc.json()["incident"]["approval_request_id"]
+    raw_tok = "dummy"
+    app_module.db["approval_requests"].update_one({"request_id": req_otp}, {"$set": {"token_hash": security_agent._hash_token(raw_tok)}})
+    ok, _, code, _ = security_agent.begin_email_confirm_otp(app_module.db, req_otp, "wrong-tok")
+    assert ok is False and code == 403
+    ok, _, code, _ = security_agent.begin_email_confirm_otp(app_module.db, req_otp, raw_tok)
+    assert ok is True and code == 200
+    for _ in range(3):
+        ok_w, _, code_w, _ = security_agent.complete_email_confirm_otp(app_module.db, req_otp, "000000")
+        assert ok_w is False and code_w in (400, 403)
+    assert admin_client.get("/api/agent/dashboard?status=RESOLVED&severity=HIGH&q=INC").status_code == 200
+
+    # 4) Test employee with space in ID (EMP 001 -> EMP%20001) CRUD & risk/log delete
+    app_module.db["employees"].delete_many({"employee_id": "EMP 001"})
+    r_ce = admin_client.post("/api/employees", json={
+        "employee_id": "EMP 001", "name": "Space Emp", "email": "space001@test.com",
+        "username": "space_001", "password": "Password@123",
+    })
+    assert r_ce.status_code == 201
+    assert admin_client.put("/api/employees/EMP%20001", json={"name": "Space Emp 2"}).status_code == 200
+    assert admin_client.patch("/api/employees/EMP%20001/status", json={"is_active": False}).status_code == 200
+    assert admin_client.delete("/api/employees/EMP%20001").status_code == 200
+    assert admin_client.get("/api/security/stepup-overview").status_code == 200
+
